@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NTUNE_VERSION "1.3.11"
+#define NTUNE_VERSION "1.3.12"
 #include "build_id.h"
 
 UiConfig ucfg = {0, true, 2000, 0};
@@ -703,11 +703,9 @@ static void play_ids(int *ids, int n, int start, bool shuffle)
 static void queue_ids(int *ids, int n, bool next)
 {
     if (!ids) return;
-    if (next) for (int i = n - 1; i >= 0; --i) player_queue_add_next(ids[i]);
-    else for (int i = 0; i < n; ++i) player_queue_add(ids[i]);
     char m[64];
     snprintf(m, sizeof m, next ? "%d track%s will play next" : "Added %d track%s to the queue", n, n == 1 ? "" : "s");
-    ui_toast(m);
+    if (player_queue_insert(ids, n, next)) ui_toast(m);
     free(ids);
 }
 

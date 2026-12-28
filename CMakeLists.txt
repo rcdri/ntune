@@ -3,7 +3,7 @@ project(ntune LANGUAGES C CXX ASM)
 find_package(Ndless 0.1 CONFIG REQUIRED)
 set(MAD src/mad/bit.c src/mad/fixed.c src/mad/frame.c src/mad/huffman.c src/mad/layer12.c src/mad/layer3.c
         src/mad/stream.c src/mad/synth.c src/mad/timer.c)
-set(NTUNE_SRC src/main.c src/mem.c src/hw.c src/usb_audio.c src/decoder.c src/tags.c src/library.c src/player.c
+set(NTUNE_SRC src/main.c src/mem.c src/hw.c src/usb_audio.c src/decoder.c src/tags.c src/library.c src/player.c src/keep.c
             src/gfx.c src/art.c src/ui.c src/bg.c src/native.c src/ostask.c src/ospower.c src/osptr.c src/ownptr.c src/corner.c src/trace.c src/tipad.c src/padclock.c
             src/resident.c src/resident_gate.S src/reopen.c src/reopen_gate.S)
 file(GLOB NTUNE_HDR ${CMAKE_SOURCE_DIR}/src/*.h)

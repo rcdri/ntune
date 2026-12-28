@@ -51,6 +51,13 @@ something else has been read; with the display off, or at half the speed, that a
 once added up to more than the queue held, and the display timer does not run then: hence the second task. At a start
 `first_audio()` decodes 0.2 s and has the file's next 1.2 s in memory (`dec_ahead`) before the first packet goes out.
 
+When the queue, shuffle or repeat changes, songs that do not come next any more may be in the ring already. `ahead_again()` compares what has
+been decoded with the queue and cuts the ring where the first wrong one begins (`seg[].at`); the task then opens the right one (`next_after`).
+If the wrong one is in the USB queue already the current song starts again from what is being heard. `tests/pc/queue.c` checks every sample.
+
+nTune's own files are never overwritten (`keep.c`): the new text goes to `state.new.tns` first, then the old file goes and the new one gets its
+name, because TI-OS does not rename over a file. After a power cut in between `keep_recover()` finishes the job. Only when the storage is too full for both is the file written in place.
+
 When the next song has a sample rate of its own the ring runs empty first, then the task itself switches the
 earphones over (`after_the_last`). The GUI side could be busy for minutes. (At 48 kHz the EarPods' packets of 192 bytes are full to the last one.)
 

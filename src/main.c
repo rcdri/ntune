@@ -18,6 +18,7 @@
 #include "bg.h"
 #include "ownptr.h"
 #include "usb_audio.h"
+#include "keep.h"
 
 #define ROOT "/documents"
 #define DIR_CFG "/documents/ntune"
@@ -101,12 +102,15 @@ static void quiet_progress(int files, int at, int fresh, const char *current)
 static void set_up(void)
 {
     mkdir(DIR_CFG, 0755);
+    keep_recover(CFG_PATH);
+    keep_recover(STATE_PATH);
+    keep_recover(CACHE_PATH);
     load_settings();
     settings_text(saved, sizeof saved);
     player_init(ui_toast, ui_busy);
     /* Going through the folders takes TI-OS a tenth of a second for each. When the calculator starts, what the last scan has found
      * must do: app_refresh() looks again when nTune's screens open, if the free space says that something has changed. */
-    bool ok = nl_isstartup() && library_recall(ROOT, CACHE_PATH, &free_then);
+    bool ok = nl_isstartup() && library_recall(ROOT, CACHE_PATH, &free_then) && lib.ntracks;
     if (!ok) {
         ok = library_scan(ROOT, CACHE_PATH, false, free_now(), nl_isstartup() ? quiet_progress : ui_scan_progress);
         free_then = free_now();
@@ -222,12 +226,7 @@ int main(int argc, char **argv)
         return 0;
     }
     hw_init();
-    if (!gfx_init()) {
-        hw_end();
-        if (!nl_isstartup()) show_msgbox("nTune", "Not enough memory.");
-        if (bg == BG_INSTALLED) _exit(0);
-        return 0;
-    }
+    gfx_init();
     if (bg == BG_UNAVAILABLE) return run_standalone(why);
 
     set_up();

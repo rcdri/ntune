@@ -10,7 +10,7 @@ mini-USB adapter. You don't need an OTG adapter.
    stays resident until then. (A new file opened over an old one says so and does nothing.)
 2. Copy [`ntune.tns`](https://github.com/rcdri/ntune/releases/latest) to the calculator, for example to `/ntune`. To have it start with the
    calculator, silently, put it in `/ndless/startup` (that adds about half a second); nDrive and nTheme can be there too, in any order.
-3. Put music anywhere in **My Documents**: MP3, FLAC, WAV, Ogg Vorbis (`.ogg`, `.oga`) and
+3. Put music anywhere in **My Documents**: MP3, FLAC, WAV, Ogg Vorbis (`.ogg`, `.oga`, `.ogx`) and
    Opus (`.opus`), with or without an extra `.tns` at the end.
 4. Plug in the earphones, open nTune and press Enter on a song. Connecting takes about a
    second.
@@ -143,7 +143,7 @@ in an emulator, though: Firebird with that calculator and OS, and additions that
 the adapter, both kinds of touchpad with a trembling finger, TI-OS's charger, a computer on nDrive's port, sleep and wake-up, and the
 speed of the real processor with its caches, its memory and its flash chip, set from the logs of a CX II-T.
 
-`tests/emu` has a plan of 179 tests for it. Among other things they check that
+`tests/emu` has a plan of 180 tests for it. Among other things they check that
 
 * the panel opens on time whenever the arrow rests in the corner, wherever TI-OS is, and leaves the picture as it was;
 * the arrow goes as far and as fast as without nTune, at every pointer speed;

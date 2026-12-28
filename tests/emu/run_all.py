@@ -164,6 +164,7 @@ PLAN = """
     battery        nd    150
     battery        ntnd  real
   * battery        used  real
+  * queue          nd    real -n 10
   * stack          nd    real
     stack          ntnd  150
     stack          music real --song light

@@ -4,7 +4,11 @@ H=$(cd "$(dirname "$0")" && pwd); W=${NTUNE_WORK:-/tmp/ntune-tests}/pc; N=${1:-3
 # mem.c finds its place by the address of a frame, so the locals have to stay on the stack
 export ASAN_OPTIONS=detect_leaks=1:allocator_may_return_null=1:max_allocation_size_mb=40:detect_stack_use_after_return=0 UBSAN_OPTIONS=print_stacktrace=1
 gcc -Wall -fsanitize=address,undefined -o "$W/corner_unit" "$H/corner_unit.c" "$H/../../src/corner.c" && "$W/corner_unit" || bad=1
-rm -rf "$W/obj"; sh "$H/build.sh" "$W" cover cover.c && sh "$H/build.sh" "$W" fuzz fuzz.c || exit 1
+S="$H/../../src"; gcc -m32 -g -O1 -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$S" -I"$H/inc" -o "$W/queue" "$H/queue.c" "$S/keep.c" -lm || exit 1
+"$W/queue" "$((N / 5))" "$(date +%s)" || { echo "queue: FAILED"; bad=1; }
+rm -rf "$W/obj"; sh "$H/build.sh" "$W" library library.c || exit 1
+python3 "$H/library.py" "$W/library" "$W/lib" || bad=1
+sh "$H/build.sh" "$W" cover cover.c && sh "$H/build.sh" "$W" fuzz fuzz.c || exit 1
 python3 "$H/covers.py" "$W/cover" "$W/cv" || bad=1
 sh "$H/build.sh" "$W" seek seek.c && { [ -f "$W/long/variable.flac" ] || python3 "$H/mkseek.py" "$W/long"; } || exit 1
 ASAN_OPTIONS=$ASAN_OPTIONS:max_allocation_size_mb=400 "$W/seek" 300 "$W"/long/* && echo "seeking: all right" || { echo "seeking: FAILED"; bad=1; }

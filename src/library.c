@@ -1,4 +1,5 @@
 #include "library.h"
+#include "keep.h"
 #include "tags.h"
 #include "decoder.h"
 #include "hw.h"
@@ -101,6 +102,7 @@ static void walk(const char *dir, int depth, ScanProgress cb)
 typedef struct { const char *path; uint32_t size; TagInfo t; } CacheEnt;
 static CacheEnt *cache;
 static int ncache;
+static bool cache_old;                  /* it lacks something: the tags of some songs have to be read again */
 static uint64_t cache_free_space;       /* what was free when the list was written, 0: it does not say */
 
 static int cache_cmp(const void *a, const void *b) { return strcmp(((const CacheEnt *)a)->path, ((const CacheEnt *)b)->path); }
@@ -116,6 +118,7 @@ static char *field(char **p)
 static void cache_load(const char *path)
 {
     cache_free_space = 0;
+    cache_old = false;
     FILE *f = fopen(path, "rb");
     if (!f) return;
     char line[1024];
@@ -136,6 +139,11 @@ static void cache_load(const char *path)
         snprintf(c.t.artist, sizeof c.t.artist, "%s", field(&p));
         snprintf(c.t.album, sizeof c.t.album, "%s", field(&p));
         snprintf(c.t.albumartist, sizeof c.t.albumartist, "%s", field(&p));
+        /* Lists before nTune 1.3.12 do not say what got lost there: then that song's tags are read again */
+        if (!*p && (strchr(c.t.artist, '?') || strchr(c.t.album, '?') || strchr(c.t.albumartist, '?'))) { cache_old = true; continue; }
+        c.t.odd_artist = (uint32_t)strtoul(field(&p), NULL, 16);
+        c.t.odd_album = (uint32_t)strtoul(field(&p), NULL, 16);
+        c.t.odd_albumartist = (uint32_t)strtoul(field(&p), NULL, 16);
         if (!fp[0]) continue;
         if (ncache == cap) {
             cap = cap ? cap * 2 : 256;
@@ -170,7 +178,9 @@ static void cache_save(const char *path, uint64_t free_space)
     snprintf(dir, sizeof dir, "%s", path);
     char *slash = strrchr(dir, '/');
     if (slash) { *slash = 0; mkdir(dir, 0755); }
-    FILE *f = fopen(path, "wb");
+    char fresh[128];
+    keep_name(path, fresh);
+    FILE *f = fopen(fresh, "wb");
     if (!f) return;
     fprintf(f, "ntune-cache 1 %lu\n", (unsigned long)(free_space > 0xFFFFFFFFu ? 0xFFFFFFFFu : free_space));
     for (int i = 0; i < lib.ntracks; ++i) {
@@ -180,10 +190,12 @@ static void cache_save(const char *path, uint64_t free_space)
         snprintf(ar, sizeof ar, "%s", t->artist); clean(ar);
         snprintf(al, sizeof al, "%s", t->album); clean(al);
         snprintf(aa, sizeof aa, "%s", t->albumartist); clean(aa);
-        fprintf(f, "%lu\t%lu\t%u\t%u\t%u\t%s\t%s\t%s\t%s\t%s\n", (unsigned long)t->size, (unsigned long)t->dur_ms, t->track,
-                t->disc, t->year, t->path, ti, ar, al, aa);
+        fprintf(f, "%lu\t%lu\t%u\t%u\t%u\t%s\t%s\t%s\t%s\t%s\t%lx\t%lx\t%lx\n", (unsigned long)t->size, (unsigned long)t->dur_ms, t->track,
+                t->disc, t->year, t->path, ti, ar, al, aa, (unsigned long)t->odd_artist, (unsigned long)t->odd_album,
+                (unsigned long)t->odd_albumartist);
     }
-    fclose(f);
+    bool ok = !ferror(f);
+    keep_done(path, !fclose(f) && ok);
 }
 
 static void cache_free(void)
@@ -219,13 +231,22 @@ static int cmp_path(const void *a, const void *b)
 {
     return strcmp(lib.tracks[*(const int *)a].path, lib.tracks[*(const int *)b].path);
 }
+/* by folder, so that all songs of one are together: "Music/C.mp3" comes after "Music/B/1.mp3" */
+static int cmp_folder(const void *a, const void *b)
+{
+    const char *x = lib.tracks[*(const int *)a].path, *y = lib.tracks[*(const int *)b].path;
+    size_t n = (size_t)(strrchr(x, '/') - x), m = (size_t)(strrchr(y, '/') - y);
+    int c = memcmp(x, y, n < m ? n : m);
+    return c ? c : n != m ? (n < m ? -1 : 1) : cmp_path(a, b);
+}
 
-typedef struct { const char *key; int track; } KeyRef;
+typedef struct { const char *key; int track; uint32_t odd; } KeyRef;     /* odd: two different names may both be "????" */
+static bool same_key(const KeyRef *x, const KeyRef *y) { return x->odd == y->odd && !text_cmp_folded(x->key, y->key); }
 static int cmp_key(const void *a, const void *b)
 {
     const KeyRef *x = a, *y = b;
     int c = text_cmp_folded(x->key, y->key);
-    return c ? c : x->track - y->track;
+    return c ? c : x->odd != y->odd ? (x->odd < y->odd ? -1 : 1) : x->track - y->track;
 }
 
 static char *dirname_of(const char *path)
@@ -255,13 +276,14 @@ static void build_groups(const char *root)
         mem_free(dir);
         keys[i].key = keystr[i];
         keys[i].track = i;
+        keys[i].odd = t->odd_album * 31u + (t->albumartist[0] ? t->odd_albumartist : 0);
     }
     qsort(keys, (size_t)n, sizeof *keys, cmp_key);
     lib.albums = mem_calloc((size_t)(n ? n : 1), sizeof(Album));
     lib.nalbums = 0;
     for (int i = 0; i < n;) {
         int j = i;
-        while (j < n && !text_cmp_folded(keys[j].key, keys[i].key)) ++j;
+        while (j < n && same_key(&keys[j], &keys[i])) ++j;
         Album *a = &lib.albums[lib.nalbums];
         ++lib.nalbums;
         a->tracks = mem_malloc(sizeof(int) * (size_t)(j - i));
@@ -273,12 +295,14 @@ static void build_groups(const char *root)
             lib.tracks[t].album_id = lib.nalbums - 1;
             a->dur_ms += lib.tracks[t].dur_ms;
             if (lib.tracks[t].year > a->year) a->year = lib.tracks[t].year;
-            if (text_cmp_folded(lib.tracks[t].artist, lib.tracks[keys[i].track].artist)) same_artist = false;
+            if (text_cmp_folded(lib.tracks[t].artist, lib.tracks[keys[i].track].artist)
+                || lib.tracks[t].odd_artist != lib.tracks[keys[i].track].odd_artist) same_artist = false;
         }
         qsort(a->tracks, (size_t)a->ntracks, sizeof(int), cmp_album_track);
         const Track *t0 = &lib.tracks[a->tracks[0]];
         a->name = t0->album;
         a->artist = t0->albumartist[0] ? t0->albumartist : same_artist ? t0->artist : "Various Artists";
+        a->odd_artist = t0->albumartist[0] ? t0->odd_albumartist : same_artist ? t0->odd_artist : 0;
         i = j;
     }
     for (int i = 0; i < n; ++i) mem_free(keystr[i]);
@@ -286,13 +310,13 @@ static void build_groups(const char *root)
 
     /* artists: grouped by album artist */
     KeyRef *ak = mem_malloc(sizeof(KeyRef) * (size_t)(lib.nalbums ? lib.nalbums : 1));
-    for (int i = 0; i < lib.nalbums; ++i) { ak[i].key = skip_the(lib.albums[i].artist); ak[i].track = i; }
+    for (int i = 0; i < lib.nalbums; ++i) { ak[i].key = skip_the(lib.albums[i].artist); ak[i].track = i; ak[i].odd = lib.albums[i].odd_artist; }
     qsort(ak, (size_t)lib.nalbums, sizeof *ak, cmp_key);
     lib.artists = mem_calloc((size_t)(lib.nalbums ? lib.nalbums : 1), sizeof(Artist));
     lib.nartists = 0;
     for (int i = 0; i < lib.nalbums;) {
         int j = i;
-        while (j < lib.nalbums && !text_cmp_folded(ak[j].key, ak[i].key)) ++j;
+        while (j < lib.nalbums && same_key(&ak[j], &ak[i])) ++j;
         Artist *r = &lib.artists[lib.nartists];
         r->name = lib.albums[ak[i].track].artist;
         r->albums = mem_malloc(sizeof(int) * (size_t)(j - i));
@@ -319,7 +343,7 @@ static void build_groups(const char *root)
     /* folders */
     int *byp = mem_malloc(sizeof(int) * (size_t)(n ? n : 1));
     for (int i = 0; i < n; ++i) byp[i] = i;
-    qsort(byp, (size_t)n, sizeof(int), cmp_path);
+    qsort(byp, (size_t)n, sizeof(int), cmp_folder);
     lib.folders = mem_calloc((size_t)(n ? n : 1), sizeof(Folder));
     lib.nfolders = 0;
     size_t rl = strlen(root);
@@ -383,7 +407,7 @@ static void look(void *x)
     if (!s->recall) walk(s->root, 0, s->cb);
     else {
         *s->free_space = cache_free_space;
-        if (!cache_free_space) return;
+        if (!cache_free_space || cache_old) return;
         for (int i = 0; i < ncache; ++i) add_file(cache[i].path, cache[i].size);
     }
     s->there = !too_little;
@@ -430,6 +454,9 @@ static void make(void *x)
         t->track = ti.track;
         t->disc = ti.disc ? ti.disc : 1;
         t->year = ti.year;
+        t->odd_artist = ti.artist[0] ? ti.odd_artist : ti.odd_albumartist;
+        t->odd_album = ti.odd_album;
+        t->odd_albumartist = ti.odd_albumartist;
         ++lib.ntracks;
     }
     files_free();

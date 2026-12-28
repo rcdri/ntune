@@ -12,7 +12,7 @@ extern const Font font_xs, font_sm, font_md, font_lg;
 
 extern uint16_t *fb;
 
-bool gfx_init(void);
+void gfx_init(void);
 void gfx_end(void);
 void gfx_present(void);
 void gfx_flush(void);              /* wait until the last gfx_present is on the display */

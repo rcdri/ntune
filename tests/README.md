@@ -3,7 +3,7 @@
 ## On a PC (`pc/`)
 
 ```sh
-sh tests/pc/run.sh                 # the corner's rule, covers against a reference, seeking in long files, USB devices that say nonsense about
+sh tests/pc/run.sh                 # the corner's rule, the queue, the library, saving, covers against a reference, seeking in long files, USB devices that say nonsense about
                                    # themselves, every piece of memory refused once, 3 minutes of damaged files
 ```
 
@@ -75,6 +75,7 @@ of the older kind (made with the kit's `newcalc.py`), and `run_all.py` runs the 
 | `damaged` | nTune starts, works and plays with settings, state and library files that are cut off, changed or full of something else |
 | `dialog` | nDrive's own dialog (Ctrl+U) while music plays: the corner, the display off, its options changed; and a message of nDrive's that is there when the calculator wakes |
 | `plug`, `connect`, `quiet` | earphones and computer in turns; connecting at any moment; TI-OS leaves the port alone |
+| `queue` | the queue is changed in the last seconds of a song, when the next one has been decoded already: what comes is what the queue says, without a gap |
 | `exact` | every sample arrives, unchanged, while the calculator is used |
 | `rates` | songs of 44.1 and 48 kHz one after the other: each at its own rate, every sample; one of 96 kHz without an interruption, at the right pitch |
 | `songchange` | the screen does not stand still when a song ends; the music does not stop when TI-OS computes at full load |

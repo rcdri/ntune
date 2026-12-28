@@ -9,6 +9,7 @@
 #include "ospower.h"
 #include "resident.h"
 #include "osptr.h"
+#include "keep.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,10 +19,10 @@
 
 PlayerConfig pcfg = {OUT_USB, 60, false, REP_OFF, 250, true, 600};
 
-typedef struct { int track; uint32_t uid; } QEnt;
-static QEnt *q, *orig;
-static int qn, qcap, orign;
-static uint32_t next_uid = 1;
+typedef struct { int track; uint32_t uid, ord; } QEnt;  /* ord: its place without shuffle */
+static QEnt *q;
+static int qn, qcap;
+static uint32_t next_uid = 1, next_ord;
 
 static volatile PlayState state;
 static volatile bool output_open;
@@ -33,10 +34,15 @@ void player_set_poll_hook(void (*f)(void)) { poll_hook = f; }
 static Decoder *dec, *pend;
 static uint32_t dec_uid, pend_uid, serial;
 static bool pend_switch;
-static struct { uint32_t serial, uid, dur; } seg[16];
+#define NSEG 64u                             /* songs in 5 s of music: more only if they are very short ones */
+static struct { uint32_t serial, uid, dur, at; char fmt[80]; } seg[NSEG];     /* at: where in the ring it begins */
+static uint32_t next_after;                  /* what comes after this one has to be opened again: the queue has changed */
+static bool seg_empty;                       /* nothing has come out of the song being decoded yet */
+static uint32_t first_serial;                /* the song that this stream has begun with */
+static unsigned empties;                     /* so many before it, one after the other */
 static uint32_t heard_uid, heard_pos, heard_dur;
 static uint32_t idle_since;
-static uint16_t gain_q15 = 32767;
+static uint16_t gain_q15 = 32768;
 static char fmt_line[80];
 static bool boost;
 void player_boost_buffer(bool on) { boost = on; }
@@ -89,12 +95,15 @@ static void shuffle_from(int start)
         QEnt t = q[i]; q[i] = q[j]; q[j] = t;
     }
 }
-static void orig_snapshot(void)
+static void number(void)
 {
-    free(orig);
-    orig = malloc(sizeof(QEnt) * (size_t)(qn ? qn : 1));
-    if (orig) memcpy(orig, q, sizeof(QEnt) * (size_t)qn);
-    orign = orig ? qn : 0;
+    for (int i = 0; i < qn; ++i) q[i].ord = (uint32_t)i;
+    next_ord = (uint32_t)qn;
+}
+static int cmp_ord(const void *a, const void *b)
+{
+    uint32_t x = ((const QEnt *)a)->ord, y = ((const QEnt *)b)->ord;
+    return x < y ? -1 : x > y;
 }
 
 int player_queue_len(void) { return qn; }
@@ -135,8 +144,7 @@ static void write_files(void)
         later[i].text = NULL;
         hw_crit_exit(c);
         if (!text) continue;
-        FILE *f = fopen(path, "wb");
-        if (f) { fwrite(text, 1, n, f); fclose(f); }
+        keep_write(path, text, n);
         free(text);
     }
 }
@@ -274,9 +282,9 @@ static unsigned resample(int16_t *out, unsigned n)
     return n;
 }
 
-static void make_format_line(void)
+static void format_of(char *to, size_t cap)
 {
-    if (!dec) { fmt_line[0] = 0; return; }
+    if (!dec) { to[0] = 0; return; }
     static const char *const names[] = {"?", "MP3", "FLAC", "WAV", "Ogg", "Vorbis", "Opus"};
     uint32_t r = dec_rate(dec), o = output_open ? ua_rate() : r;
     char rate[16], out[24] = "", chans[16] = "";
@@ -288,19 +296,24 @@ static void make_format_line(void)
     AudioFormat f = dec_format(dec);
     const char *name = (unsigned)f < sizeof names / sizeof names[0] ? names[f] : "?";
     if (f == FMT_MP3 || f == FMT_VORBIS || f == FMT_OPUS)    /* lossy: bitrate says more than bit depth */
-        snprintf(fmt_line, sizeof fmt_line, "%s \xb7 %u kbps \xb7 %s%s%s", name, dec_bitrate_kbps(dec), rate, out, chans);
+        snprintf(to, cap, "%s \xb7 %u kbps \xb7 %s%s%s", name, dec_bitrate_kbps(dec), rate, out, chans);
     else
-        snprintf(fmt_line, sizeof fmt_line, "%s \xb7 %u-bit \xb7 %s%s%s", name, dec_bits(dec), rate, out, chans);
+        snprintf(to, cap, "%s \xb7 %u-bit \xb7 %s%s%s", name, dec_bits(dec), rate, out, chans);
 }
+static void make_format_line(void) { format_of(fmt_line, sizeof fmt_line); }
 const char *player_format_line(void) { return fmt_line; }
 
-static void new_segment(void)
+#define SEG(s) seg[(s) % NSEG]
+static void new_segment(uint32_t at)
 {
     ++serial;
     if (!serial) serial = 1;
-    seg[serial & 15].serial = serial;
-    seg[serial & 15].uid = dec_uid;
-    seg[serial & 15].dur = dec_duration_ms(dec);
+    SEG(serial).serial = serial;
+    SEG(serial).uid = dec_uid;
+    SEG(serial).dur = dec_duration_ms(dec);
+    SEG(serial).at = at;
+    format_of(SEG(serial).fmt, sizeof SEG(serial).fmt);
+    seg_empty = true;
 }
 
 /* A song that is not where the library says: a computer, or the user, has moved it or thrown it away. The library is read again before
@@ -371,47 +384,65 @@ static void wait_at(int qi, uint32_t pos_ms)
 
 static void give_way(void);
 static void take_back(void);
-static unsigned produce(int16_t *lr, unsigned frames, UaTag *tag)
+/* The song UID has been decoded to its end: on with the next one, which begins at AT in the ring. False: nothing more for now. */
+static bool next_song(uint32_t uid, uint32_t at)
+{
+    int ni = auto_next(uid);
+    if (ni < 0) { dec_close(dec); dec = NULL; return false; }
+    bool starved;
+    unsigned room = native_heap_free();
+    top_up();
+    give_way();
+    /* little memory: not two songs at a time. TI-OS falls over when its apps do not find their few hundred KB */
+    if (room && room < (2u << 20)) { dec_close(dec); dec = NULL; }
+    Decoder *d = open_entry(&ni, &starved, NULL);
+    if (!d && dec) {
+        dec_close(dec);
+        dec = NULL;
+        if (starved) d = open_entry(&ni, &starved, NULL);   /* in what this one had it may find room */
+    }
+    take_back();
+    if (starved) starved_uid = q[ni].uid;
+    if (!d) return false;
+    uid = q[ni].uid;
+    if (pcfg.match_rate && dec_rate(d) != ua_rate() && ua_supports_rate(dec_rate(d))) {
+        /* the device can run at this track's rate: finish this one, then switch */
+        pend = d;
+        pend_uid = uid;
+        pend_switch = true;
+        dec_close(dec);
+        dec = NULL;
+        return false;
+    }
+    dec_close(dec);
+    dec = d;
+    dec_uid = uid;
+    new_segment(at);
+    rs_init();
+    return true;
+}
+/* the next FRAMES of music, which go to AT in the ring */
+static unsigned produce(int16_t *lr, unsigned frames, uint32_t at, UaTag *tag)
 {
     unsigned done = 0;
+    if (!dec && next_after) {
+        uint32_t uid = next_after;
+        next_after = 0;
+        next_song(uid, at);
+    }
     while (done < frames && dec) {
         unsigned n = resample(lr + 2 * done, frames - done);
         done += n;
+        if (n) { seg_empty = false; empties = 0; }
         if (done >= frames) break;
-        /* this track ended: continue with the next one without a gap */
-        int ni = auto_next(dec_uid);
-        if (ni < 0) { dec_close(dec); dec = NULL; break; }
-        bool starved;
-        unsigned room = native_heap_free();
-        top_up();
-        give_way();
-        /* little memory: not two songs at a time. TI-OS falls over when its apps do not find their few hundred KB */
-        if (room && room < (2u << 20)) { dec_close(dec); dec = NULL; }
-        Decoder *d = open_entry(&ni, &starved, NULL);
-        if (!d && dec) {
-            dec_close(dec);
-            dec = NULL;
-            if (starved) d = open_entry(&ni, &starved, NULL);   /* in what this one had it may find room */
-        }
-        take_back();
-        if (starved) starved_uid = q[ni].uid;
-        if (!d) break;
-        uint32_t uid = q[ni].uid;
-        if (pcfg.match_rate && dec_rate(d) != ua_rate() && ua_supports_rate(dec_rate(d))) {
-            /* the device can run at this track's rate: finish this one, then switch */
-            pend = d;
-            pend_uid = uid;
-            pend_switch = true;
+        /* this track ended: continue with the next one without a gap. But files with nothing in them must not go round and round */
+        if (seg_empty && ++empties > (pcfg.repeat == REP_ONE ? 1u : (unsigned)qn)) {
+            toast("There is no music in these files");
             dec_close(dec);
             dec = NULL;
             break;
         }
-        dec_close(dec);
-        dec = d;
-        dec_uid = uid;
-        new_segment();
-        rs_init();
-        make_format_line();
+        if (!next_song(dec_uid, at + done)) break;
     }
     if (dec) {
         tag->serial = serial;
@@ -444,6 +475,7 @@ static void ring_reset(void)
     r_eos = false;
     r_eos_at = 0;
     starved_uid = 0;
+    next_after = 0;
 }
 
 /* Decoder load: time spent decoding against the length of the audio it made, over
@@ -479,7 +511,7 @@ static void decode_service(unsigned budget)
         if (n > budget) n = budget;
         if (n > RINGF - pos) n = RINGF - pos;
         uint32_t t0 = hw_ticks();
-        unsigned got = produce(ring + 2 * pos, n, &prod_tag);
+        unsigned got = produce(ring + 2 * pos, n, r_wr, &prod_tag);
         load_note(hw_ticks() - t0, got);
         hw_barrier();
         r_wr += got;
@@ -672,7 +704,8 @@ static void after_the_last(void)
     heard_uid = dec_uid;
     heard_pos = 0;
     heard_dur = dec_duration_ms(dec);
-    new_segment();
+    new_segment(r_wr);
+    first_serial = serial;
     rs_init();
     make_format_line();
     prod_tag.serial = serial;
@@ -831,6 +864,7 @@ static void drop_decoders(void)
     dec_close(pend);
     dec = pend = NULL;
     pend_switch = false;
+    next_after = 0;
 }
 
 /* Start entry qi at pos_ms (decoder, output, stream). */
@@ -907,7 +941,9 @@ static bool start_entry_locked(int qi, uint32_t pos_ms, bool play)
         return false;
     }
     if (pcfg.match_rate && ua_supports_rate(dec_rate(dec))) ua_set_rate(dec_rate(dec));
-    new_segment();
+    new_segment(r_wr);
+    first_serial = serial;
+    empties = 0;
     rs_init();
     make_format_line();
     state = PS_PLAYING;
@@ -920,6 +956,55 @@ static bool start_entry_locked(int qi, uint32_t pos_ms, bool play)
     return true;
 }
 
+
+/* which song is being heard, and where in it; its serial, 0: nobody knows */
+static uint32_t note_heard(void)
+{
+    if (!ua_running()) return 0;
+    UaTag t = ua_now();
+    if (!t.serial) return first_serial;         /* the first packet is still on its way */
+    if (SEG(t.serial).serial != t.serial) return 0;
+    heard_uid = SEG(t.serial).uid;
+    heard_pos = t.pos_ms;
+    heard_dur = SEG(t.serial).dur;
+    if (strcmp(fmt_line, SEG(t.serial).fmt)) strcpy(fmt_line, SEG(t.serial).fmt);
+    return t.serial;
+}
+
+/* The queue, or how it is played, has changed (under stream_lock()). Up to 5 s after the end of the current song are decoded already:
+ * whatever does not come next any more goes, and nTune's task opens what does. When it is on its way to the earphones already, the
+ * current song starts again from what is being heard. */
+static void ahead_again(void)
+{
+    if (!output_open || !ring || state == PS_STOPPED || lost_flag || !ua_running()) return;
+    uint32_t s = note_heard(), cut = r_wr;
+    bool sound = s != 0;
+    for (; sound; ++s) {
+        int ni = auto_next(SEG(s).uid);
+        uint32_t want = ni < 0 ? 0 : q[ni].uid;
+        if (s != serial) {
+            if (SEG(s + 1).serial != s + 1) sound = false;
+            else if (SEG(s + 1).uid != want) { cut = SEG(s + 1).at; break; }
+            continue;
+        }
+        if (dec || next_after || (pend ? pend_uid == want : !want)) return;
+        break;
+    }
+    if (!sound || (int32_t)(cut - r_rd) < 0 || (r_eos && r_rd == r_eos_at)) {
+        int at = index_of(heard_uid);
+        if (at >= 0) start_entry_locked(at, heard_pos, state == PS_PLAYING);
+        return;
+    }
+    drop_decoders();
+    r_wr = cut;
+    while (mk_wr != mk_rd && (int32_t)(mk[(mk_wr - 1) % NMK].at - cut) > 0) --mk_wr;
+    r_eos = false;
+    starved_uid = 0;
+    serial = s;
+    prod_tag.serial = s;
+    prod_tag.pos_ms = SEG(s).dur;
+    next_after = SEG(s).uid;
+}
 
 /* ------------------------------------------------------------- service */
 void app_save(void);                                        /* main.c */
@@ -994,12 +1079,7 @@ void player_service(void)
             } while (hw_ms() - t0 < cap);
             pump();
         }
-        UaTag t = ua_now();
-        if (t.serial && seg[t.serial & 15].serial == t.serial) {
-            heard_uid = seg[t.serial & 15].uid;
-            heard_pos = t.pos_ms;
-            heard_dur = seg[t.serial & 15].dur;
-        }
+        note_heard();
         if (ua_drained() && stream_lock()) {
             if (ua_drained()) after_the_last();     /* not if nTune's task has gone on meanwhile */
             stream_unlock();
@@ -1083,9 +1163,9 @@ void player_play_list(const int *tracks, int n, int start)
     else {
         qn = n;
         for (int i = 0; i < n; ++i) { q[i].track = tracks[i]; q[i].uid = next_uid++; }
+        number();
         if (start < 0 || start >= n) start = 0;
         if (pcfg.shuffle) {
-            orig_snapshot();
             QEnt t = q[0]; q[0] = q[start]; q[start] = t;
             shuffle_from(1);
             start = 0;
@@ -1095,27 +1175,28 @@ void player_play_list(const int *tracks, int n, int start)
     stream_unlock();
 }
 
-static void queue_insert(int at, int track)
+bool player_queue_insert(const int *tracks, int n, bool next)
 {
-    if (!stream_lock()) return;
-    if (!q_reserve(qn + 1)) toast(DEC_NO_MEMORY);
+    if (n <= 0 || !stream_lock()) return false;
+    note_heard();
+    int at = next ? player_queue_current() + 1 : qn;
+    bool ok = q_reserve(qn + n), first = !qn;
+    if (!ok) toast(DEC_NO_MEMORY);
     else {
-        if (at < 0) at = 0;
-        if (at > qn) at = qn;
-        memmove(q + at + 1, q + at, sizeof(QEnt) * (size_t)(qn - at));
-        q[at].track = track;
-        q[at].uid = next_uid++;
-        ++qn;
-        if (qn == 1 && state == PS_STOPPED) start_entry_locked(0, 0, false);
+        memmove(q + at + n, q + at, sizeof(QEnt) * (size_t)(qn - at));
+        for (int i = 0; i < n; ++i) q[at + i] = (QEnt){tracks[i], next_uid++, next_ord++};
+        qn += n;
+        if (first && state == PS_STOPPED) start_entry_locked(0, 0, false);
+        else ahead_again();
     }
     stream_unlock();
+    return ok;
 }
-void player_queue_add(int track) { queue_insert(qn, track); }
-void player_queue_add_next(int track) { queue_insert(player_queue_current() + 1, track); }
 
 void player_queue_remove(int qi)
 {
     if (qi < 0 || qi >= qn || !stream_lock()) return;
+    note_heard();
     bool current = q[qi].uid == heard_uid;
     memmove(q + qi, q + qi + 1, sizeof(QEnt) * (size_t)(qn - qi - 1));
     --qn;
@@ -1130,7 +1211,7 @@ void player_queue_remove(int qi)
             heard_pos = heard_dur = 0;
             idle_since = hw_ms();
         }
-    }
+    } else ahead_again();
     stream_unlock();
 }
 
@@ -1142,6 +1223,7 @@ void player_queue_move(int qi, int delta)
     if (to > qi) memmove(q + qi, q + qi + 1, sizeof(QEnt) * (size_t)(to - qi));
     else memmove(q + to + 1, q + to, sizeof(QEnt) * (size_t)(qi - to));
     q[to] = t;
+    ahead_again();
     stream_unlock();
 }
 
@@ -1150,6 +1232,7 @@ void player_queue_clear(void)
     if (!stream_lock()) return;
     player_stop();
     qn = 0;
+    next_ord = 0;
     heard_uid = 0;
     heard_pos = heard_dur = 0;
     fmt_line[0] = 0;
@@ -1244,33 +1327,24 @@ void player_set_shuffle(bool on)
 {
     if (on == pcfg.shuffle || !stream_lock()) return;
     pcfg.shuffle = on;
+    note_heard();
     int cur = player_queue_current();
     if (on) {
-        orig_snapshot();
+        number();
         if (cur > 0) { QEnt t = q[0]; q[0] = q[cur]; q[cur] = t; }
         shuffle_from(cur >= 0 ? 1 : 0);
-    } else if (orig) {
-        /* back to the original order, keeping additions and removals */
-        QEnt *n = malloc(sizeof(QEnt) * (size_t)(qn ? qn : 1));
-        if (!n) { stream_unlock(); return; }
-        int k = 0;
-        for (int i = 0; i < orign; ++i)
-            if (index_of(orig[i].uid) >= 0) n[k++] = orig[i];
-        for (int i = 0; i < qn; ++i) {
-            bool found = false;
-            for (int j = 0; j < orign && !found; ++j) found = orig[j].uid == q[i].uid;
-            if (!found) n[k++] = q[i];
-        }
-        memcpy(q, n, sizeof(QEnt) * (size_t)k);
-        free(n);
-        free(orig);
-        orig = NULL;
-        orign = 0;
-    }
+    } else if (qn) qsort(q, (size_t)qn, sizeof *q, cmp_ord);    /* back to the order before, what has been added since at the end */
+    ahead_again();
     stream_unlock();
 }
 
-void player_cycle_repeat(void) { pcfg.repeat = (RepeatMode)((pcfg.repeat + 1) % 3); }
+void player_cycle_repeat(void)
+{
+    if (!stream_lock()) return;
+    pcfg.repeat = (RepeatMode)((pcfg.repeat + 1) % 3);
+    ahead_again();
+    stream_unlock();
+}
 
 void player_set_volume(int v)
 {
@@ -1278,7 +1352,7 @@ void player_set_volume(int v)
     if (v > 100) v = 100;
     pcfg.volume = v;
     /* 0.4 dB per step: 100 = 0 dB, 60 = -16 dB, 1 = -40 dB, 0 = mute */
-    gain_q15 = v ? (uint16_t)(32767.0f * powf(10.0f, (float)(v - 100) * 0.02f)) : 0;
+    gain_q15 = v ? (uint16_t)(32768.0f * powf(10.0f, (float)(v - 100) * 0.02f)) : 0;
 }
 
 /* ------------------------------------------------------------- state file */
@@ -1286,13 +1360,14 @@ void player_set_volume(int v)
 char *player_state_text(size_t *len)
 {
     size_t n = 40, k;
-    for (int i = 0; i < qn; ++i) n += strlen(lib.tracks[q[i].track].path) + 17;
+    for (int i = 0; i < qn; ++i) n += strlen(lib.tracks[q[i].track].path) + 32;
     char *b = malloc(n);
     if (!b) return NULL;
     k = (size_t)snprintf(b, n, "cur=%d\npos=%lu\n", player_queue_current(), (unsigned long)player_pos_ms());
     for (int i = 0; i < qn; ++i) {
         const Track *t = &lib.tracks[q[i].track];
         k += (size_t)snprintf(b + k, n - k, "q=%s\ns=%lu\n", t->path, (unsigned long)t->size);
+        if (pcfg.shuffle) k += (size_t)snprintf(b + k, n - k, "o=%lu\n", (unsigned long)q[i].ord);
     }
     *len = k;
     return b;
@@ -1315,7 +1390,8 @@ void player_flush_files(void)
  * the current one is among them the next one takes its place. Changes TEXT. */
 void player_load_text(char *text)
 {
-    int cur = -1, kept = -1, idx = -1;
+    int cur = -1, kept = -1, idx = -1, added = -1;
+    bool ordered = false;
     uint32_t pos = 0;
     const char *gone = NULL;
     for (char *line = text, *next; line && *line; line = next) {
@@ -1331,6 +1407,10 @@ void player_load_text(char *text)
         } else if (!strncmp(line, "s=", 2) && gone) {
             t = library_find_moved(gone, (uint32_t)strtoul(line + 2, NULL, 10));
             gone = NULL;
+        } else if (!strncmp(line, "o=", 2) && added == idx && qn) {      /* its place without shuffle */
+            q[qn - 1].ord = (uint32_t)strtoul(line + 2, NULL, 10);
+            if (q[qn - 1].ord >= next_ord) next_ord = q[qn - 1].ord + 1;
+            ordered = true;
         }
         if (t < 0 || !q_reserve(qn + 1)) continue;
         if (kept < 0 && cur >= 0 && idx >= cur) {
@@ -1339,11 +1419,13 @@ void player_load_text(char *text)
         }
         q[qn].track = t;
         q[qn].uid = next_uid++;
+        q[qn].ord = next_ord++;
         ++qn;
+        added = idx;
     }
+    if (!ordered) number();
     if (kept >= 0) start_entry(kept, pos, false);
     else if (qn) start_entry(0, 0, false);
-    if (pcfg.shuffle) orig_snapshot();
 }
 
 void player_load_state(const char *path)

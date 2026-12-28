@@ -204,7 +204,7 @@ AudioFormat audio_format_of(const char *path)
     if (ends_with(p, ".mp3")) return FMT_MP3;
     if (ends_with(p, ".flac") || ends_with(p, ".fla")) return FMT_FLAC;
     if (ends_with(p, ".wav") || ends_with(p, ".wave")) return FMT_WAV;
-    if (ends_with(p, ".ogg") || ends_with(p, ".oga") || ends_with(p, ".opus")) return FMT_OGG;
+    if (ends_with(p, ".ogg") || ends_with(p, ".oga") || ends_with(p, ".ogx") || ends_with(p, ".opus")) return FMT_OGG;
     return FMT_UNKNOWN;
 }
 
@@ -785,7 +785,8 @@ static bool wav_open(Decoder *d)
     fseek(d->f, 0, SEEK_END);
     long end = ftell(d->f);
     if (d->wav_data + d->wav_len > end || d->wav_len == 0 || d->wav_len == (long)0xFFFFFFFF) d->wav_len = end - d->wav_data;
-    d->total = (uint64_t)d->wav_len / d->wav_block;
+    d->total = d->wav_len > 0 ? (uint64_t)d->wav_len / d->wav_block : 0;
+    if (!d->total) return false;
     d->bits = d->wav_bps;
     d->kbps = d->rate * d->wav_block * 8 / 1000;
     fseek(d->f, d->wav_data, SEEK_SET);
