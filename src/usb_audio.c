@@ -1,6 +1,6 @@
 /* USB audio output. The bring-up sequence (PMU power, VBUS through GPIO 2,
  * HNP, port reset, enumeration, UAC1/UAC2 stream selection) and the iTD
- * stream format are taken unchanged from otgprobe, which played audio on
+ * stream format are based on otgprobe, which played audio on
  * real hardware through a passive adapter. What is new here is that the
  * stream is a non-blocking pump driven by the player's main loop, can be
  * stopped/restarted (pause, seek, skip), and can change the sample rate. */
@@ -106,9 +106,11 @@ typedef struct {
     bool valid;
     uint8_t cfg, ac_if, iface, alt, proto, term, channels, subslot, bits, ep, sync, clock;
     uint16_t maxpkt;
+    uint8_t feature;
+    uint16_t mute, volume;       /* channel masks, bit 0 is master */
     unsigned nrates;
     uint32_t rates[8];
-    bool range;
+    bool range, fixed;
     int score;
 } Stream;
 
@@ -212,6 +214,7 @@ static bool watch(uint32_t ms, bool (*until)(void))
 }
 static bool vbus_valid(void) { return (U(OTGCSR) & (CSR_B_SESS_VLD | CSR_A_VBUS_VLD)) != 0; }
 static bool role_host(void) { return !(U(OTGCSR) & CSR_ROLE_DEV); }
+static bool data_plus_high(void) { return (U(PORTSC) & (3u << 10)) == (2u << 10); }
 static bool port_connected(void) { return (U(PORTSC) & PO_CONN) != 0; }
 /* our 5 V has drained away: the port looks to TI-OS as it did before */
 static bool port_at_rest(void) { return ((U(OTGCSR) ^ S.s_csr) & 0x3F0000u) == 0; }
@@ -370,8 +373,47 @@ static int control_in(uint8_t type, uint8_t req, uint16_t value, uint16_t index,
 static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
 /* ------------------------------------------------------- descriptor parse */
+static bool fits_packet(const Stream *st, uint32_t rate)
+{
+    if (rate < 8000 || rate > 192000) return false;
+    unsigned bytes = (rate + 999) / 1000 * st->channels * st->subslot;
+    return bytes <= st->maxpkt && bytes <= PKT;
+}
+
+/* AB13X adapters have separate playback and microphone feature units.
+ * Follow the OUT stream's terminal link, independent of interface order,
+ * product string and the IDs assigned by a particular firmware. */
+static void uac1_feature(const uint8_t *d, int n, Stream *st)
+{
+    bool ac = false, playback = false;
+    if (!st->term) return;
+    for (int i = 0; i + 1 < n;) {
+        const uint8_t *e = d + i;
+        int len = e[0];
+        if (len < 2 || len > n - i) break;
+        i += len;
+        if (e[1] == 4) {
+            ac = len >= 9 && e[2] == st->ac_if && e[5] == 1 && e[6] == 1 && e[7] == 0;
+            continue;
+        }
+        if (!ac || e[1] != 0x24 || len < 8) continue;
+        if (e[2] == 2 && e[3] == st->term && e[4] == 1 && e[5] == 1)
+            playback = true;           /* USB streaming input terminal */
+        if (e[2] != 6 || !e[3] || e[4] != st->term || !e[5]) continue;
+        st->feature = e[3];
+        st->mute = st->volume = 0;
+        for (unsigned ch = 0; ch <= st->channels && 7 + (ch + 1) * e[5] <= (unsigned)len; ++ch) {
+            uint8_t controls = e[6 + ch * e[5]];
+            if (controls & 1) st->mute |= 1u << ch;
+            if (controls & 2) st->volume |= 1u << ch;
+        }
+    }
+    if (!playback) st->feature = 0;
+}
+
 static void parse_config(const uint8_t *d, int n, Stream *best)
 {
+    bool selected = false, pcm = false;
     uint8_t clocks[8], nclocks = 0, term_id[8], term_clk[8], nterms = 0;
     int ifclass = -1, ifsub = 0, ifproto = 0, ifnum = 0, ifalt = 0, ac_if = 0;
     Stream cur;
@@ -384,6 +426,7 @@ static void parse_config(const uint8_t *d, int n, Stream *best)
             ifnum = e[2]; ifalt = e[3]; ifclass = e[5]; ifsub = e[6]; ifproto = e[7];
             if (ifclass == 1 && ifsub == 1) ac_if = ifnum;
             memset(&cur, 0, sizeof cur);
+            pcm = false;
             cur.cfg = d[5]; cur.ac_if = (uint8_t)ac_if; cur.iface = (uint8_t)ifnum; cur.alt = (uint8_t)ifalt;
             cur.proto = (uint8_t)ifproto;
         } else if (typ == 0x24 && len >= 3 && ifclass == 1 && ifsub == 1 && ifproto == 0x20) {
@@ -394,14 +437,19 @@ static void parse_config(const uint8_t *d, int n, Stream *best)
                 if (e[2] == 1 && len >= 11) { cur.term = e[3]; cur.channels = e[10]; }
                 if (e[2] == 2 && len >= 6) { cur.subslot = e[4]; cur.bits = e[5]; }
             } else {
-                if (e[2] == 1 && len >= 4) cur.term = e[3];
-                if (e[2] == 2 && len >= 8) {
+                if (e[2] == 1 && len >= 7) {
+                    cur.term = e[3];
+                    pcm = e[5] == 1 && e[6] == 0;
+                }
+                if (e[2] == 2 && len >= 8 && e[3] == 1) {
                     cur.channels = e[4]; cur.subslot = e[5]; cur.bits = e[6];
                     unsigned k = e[7];
+                    cur.fixed = k == 1 && len >= 11;
                     if (k == 0 && len >= 14) {
                         cur.range = true;
                         cur.rates[0] = e[8] | e[9] << 8 | (uint32_t)e[10] << 16;
                         cur.rates[1] = e[11] | e[12] << 8 | (uint32_t)e[13] << 16;
+                        cur.fixed = cur.rates[0] == cur.rates[1];
                     }
                     for (unsigned j = 0; j < k && cur.nrates < 8 && 8 + 3 * (int)j + 2 < len; ++j)
                         cur.rates[cur.nrates++] = e[8 + 3 * j] | e[9 + 3 * j] << 8 | (uint32_t)e[10 + 3 * j] << 16;
@@ -416,17 +464,28 @@ static void parse_config(const uint8_t *d, int n, Stream *best)
                         for (unsigned c = 0; c < nclocks; ++c)
                             if (clocks[c] == term_clk[t]) cur.clock = clocks[c];
                 cur.valid = cur.channels >= 1 && cur.channels <= 8 && cur.subslot >= 2 && cur.subslot <= 4 &&
-                            (ifproto == 0x20 || ifproto == 0);
+                            (ifproto == 0x20 || (ifproto == 0 && pcm));
                 cur.score = (cur.subslot == 2 ? 8 : 0) + (cur.channels == 2 ? 4 : cur.channels == 1 ? 2 : 0) +
                             (ifproto == 0 ? 1 : 0);
+                if (cur.valid && ifproto == 0 && cur.nrates) {
+                    unsigned count = 0;
+                    for (unsigned j = 0; j < cur.nrates; ++j)
+                        if (fits_packet(&cur, cur.rates[j])) cur.rates[count++] = cur.rates[j];
+                    cur.nrates = count;
+                    if (!count) cur.valid = false;
+                }
                 lg("  cfg %u if %u alt %u: UAC%c OUT ep %02x maxpkt %u sync %u, %u ch, %u-byte/%u-bit%s", cur.cfg,
                    cur.iface, cur.alt, ifproto == 0x20 ? '2' : '1', cur.ep, cur.maxpkt, cur.sync, cur.channels,
                    cur.subslot, cur.bits, cur.valid ? "" : " (unusable)");
-                if (cur.valid && (!best->valid || cur.score > best->score)) *best = cur;
+                if (cur.valid && (!best->valid || cur.score > best->score)) {
+                    *best = cur;
+                    selected = true;
+                }
             }
         }
         i += len;
     }
+    if (selected && best->proto == 0) uac1_feature(d, n, best);
 }
 
 /* ------------------------------------------------------------ restore */
@@ -518,6 +577,39 @@ static void restore_all(void)
     restore_end();
 }
 
+/* nTune controls the level in software. Leave finite device gain alone.
+ * Some adapters power up muted or at UAC1 silence (0x8000). Only attempt
+ * changes to readable playback controls. A stall need not stop playback. */
+static int uac1_volume(uint16_t idx, uint16_t selector, uint8_t req)
+{
+    if (control_in(0xa1, req, selector, idx, 2) != 2) return 32768;
+    return (int16_t)(S.data_buf[0] | S.data_buf[1] << 8);
+}
+
+static void uac1_playback(void)
+{
+    if (!S.st.feature) return;
+    uint16_t idx = (uint16_t)(S.st.feature << 8 | S.st.ac_if);
+    lg("uac1 playback unit %u, mute mask %x, volume mask %x", S.st.feature, S.st.mute, S.st.volume);
+    for (unsigned ch = 0; ch <= S.st.channels; ++ch) {
+        uint16_t vol = (uint16_t)(0x200 | ch), mute = (uint16_t)(0x100 | ch);
+        if ((S.st.volume & (1u << ch)) && uac1_volume(idx, vol, 0x81) == -32768) {
+            int lo = uac1_volume(idx, vol, 0x82), hi = uac1_volume(idx, vol, 0x83);
+            int step = uac1_volume(idx, vol, 0x84);
+            int target = hi < -12 * 256 ? hi : -12 * 256;
+            if (lo <= target && hi < 32768 && step > 0 && step < 32768) {
+                int gain = lo + (target - lo) / step * step;
+                uint8_t data[2] = {(uint8_t)gain, (uint8_t)((uint16_t)gain >> 8)};
+                control(0x21, 1, vol, idx, data, 2);
+            }
+        }
+        if ((S.st.mute & (1u << ch)) && control_in(0xa1, 0x81, mute, idx, 1) == 1 && S.data_buf[0] == 1) {
+            uint8_t off = 0;
+            control(0x21, 1, mute, idx, &off, 1);
+        }
+    }
+}
+
 /* ------------------------------------------------------------ rates */
 static bool uac2_get_rate(uint32_t *rate)
 {
@@ -551,7 +643,7 @@ static void uac2_get_ranges(void)
 bool ua_supports_rate(uint32_t rate)
 {
     if (S.kind == UA_SILENT) return rate >= 8000 && rate <= 192000;
-    if (S.kind != UA_USB) return false;
+    if (S.kind != UA_USB || !fits_packet(&S.st, rate)) return false;
     for (unsigned i = 0; i < S.info.nrates && i < 8; ++i)
         if (S.info.rates[i] == rate) return true;
     if (S.info.range) {
@@ -564,7 +656,7 @@ bool ua_supports_rate(uint32_t rate)
 
 static bool usb_apply_rate(uint32_t rate)
 {
-    if ((rate + 999) / 1000 * S.st.channels * S.st.subslot > S.st.maxpkt) return false;        /* 48 kHz just fits into the EarPods' 192 bytes */
+    if (!fits_packet(&S.st, rate)) return false;
     if (S.st.proto == 0x20) {
         uint16_t idx = (uint16_t)((S.st.clock << 8) | S.st.ac_if);
         uint8_t want[4] = {(uint8_t)rate, (uint8_t)(rate >> 8), (uint8_t)(rate >> 16), 0};
@@ -578,12 +670,36 @@ static bool usb_apply_rate(uint32_t rate)
         else if (now >= 8000) S.rate = now;
         return ok;
     }
+    if (S.st.fixed) {
+        if (S.st.rates[0] != rate) return false;
+        S.rate = rate;
+        return true;
+    }
     uint8_t want[3] = {(uint8_t)rate, (uint8_t)(rate >> 8), (uint8_t)(rate >> 16)};
     int w = control(0x22, 1, 0x0100, S.st.ep, want, 3);
-    lg("uac1 endpoint rate %lu: %s", (unsigned long)rate, w < 0 ? "refused" : "ok");
-    if (w < 0) return false;
+    lg("uac1 endpoint rate %lu: %s", (unsigned long)rate, w == 3 ? "ok" : "refused");
+    if (w != 3) return false;
     S.rate = rate;
     return true;
+}
+
+static bool uac1_open_rate(void)
+{
+    uint32_t want = 48000;
+    if (ua_supports_rate(44100)) want = 44100;
+    else if (!ua_supports_rate(48000) && (S.st.nrates || S.st.range)) want = S.st.rates[0];
+    if (usb_apply_rate(want)) return true;
+
+    /* A multirate adapter may refuse SET_CUR. Resample to the actual
+     * clock instead of claiming the requested rate. */
+    if (control_in(0xa2, 0x81, 0x0100, S.st.ep, 3) == 3) {
+        uint32_t now = S.data_buf[0] | S.data_buf[1] << 8 | (uint32_t)S.data_buf[2] << 16;
+        if (ua_supports_rate(now)) {
+            S.rate = now;
+            return true;
+        }
+    }
+    return want != 48000 && ua_supports_rate(48000) && usb_apply_rate(48000);
 }
 
 bool ua_set_rate(uint32_t rate)
@@ -774,18 +890,30 @@ static bool enumerate(char *err, unsigned errlen)
     if (control(0x01, 11, best.alt, best.iface, NULL, 0) < 0) return fail(err, errlen, "SET_INTERFACE failed");
     S.rate = rate;
     if (!S.info.uac2) {
-        uint32_t want = 0;
-        for (unsigned j = 0; j < best.nrates; ++j) if (best.rates[j] == 44100) want = 44100;
-        for (unsigned j = 0; !want && j < best.nrates; ++j) if (best.rates[j] == 48000) want = 48000;
-        if (!want && best.nrates) want = best.rates[0];
-        if (!want && best.range) want = (best.rates[0] <= 44100 && best.rates[1] >= 44100) ? 44100 : best.rates[0];
-        if (!want) want = 48000;
-        if (!usb_apply_rate(want)) S.rate = want;    /* fixed-rate devices refuse the request */
+        if (!uac1_open_rate()) return fail(err, errlen, "Could not set the USB audio sample rate");
+        uac1_playback();
     } else if (rate != 44100 && ua_supports_rate(44100)) {
         usb_apply_rate(44100);
     }
     if (S.rate < 8000 || S.rate > 192000) return fail(err, errlen, "The device reported an unusable sample rate");
     hw_wait_ms(30);
+    return true;
+}
+
+/* As with watch(), false means over-current. */
+static bool wait_hnp(unsigned timeout)
+{
+    /* B_HNP_EN can clear after 50-110 ms while still in device mode.
+     * Rearm it within the original time budget for slower attachments. */
+    while (timeout && !role_host()) {
+        unsigned slice = timeout < 300 ? timeout : 300;
+        if (!watch(slice, role_host)) return false;
+        timeout -= slice;
+        if (timeout && !role_host() && !(U(OTGCSR) & CSR_B_HNP_EN)) {
+            lg("retry hnp, port=%08lx", (unsigned long)U(PORTSC));
+            U(OTGCSR) |= CSR_B_HNP_EN;
+        }
+    }
     return true;
 }
 
@@ -865,7 +993,8 @@ bool ua_open_usb(char *err, unsigned errlen)
     R8(GPIO0_OUT) = (uint8_t)(R8(GPIO0_OUT) & ~VBUS_N);
     if (!watch(400, vbus_valid)) return fail(err, errlen, "USB 5 V over-current: switched off");
     if (!vbus_valid()) return fail(err, errlen, "The USB 5 V output did not come up");
-    if (!watch(60, NULL)) return fail(err, errlen, "USB 5 V over-current: switched off");
+    /* Some adapters already signal on D+ when VBUS becomes valid. */
+    if (!watch(60, data_plus_high)) return fail(err, errlen, "USB 5 V over-current: switched off");
 
     /* 2. host role through HNP (TI-OS f210_otg command 7) */
     bool host = false;
@@ -879,7 +1008,7 @@ bool ua_open_usb(char *err, unsigned errlen)
         U(OTGCSR) = U(OTGCSR) | CSR_B_BUS_REQ;
         U(OTGCSR) = U(OTGCSR) | CSR_B_HNP_EN;
         if (v == 2) { hw_wait_ms(5); U(PHYTMSR) = U(PHYTMSR) | 1u; }
-        if (!watch(v == 0 ? 1500 : 900, role_host)) return fail(err, errlen, "USB 5 V over-current: switched off");
+        if (!wait_hnp(v == 0 ? 1500 : 900)) return fail(err, errlen, "USB 5 V over-current: switched off");
         host = role_host();
     }
     if (!host) return fail(err, errlen, "No USB audio device found (controller stayed in device role)");
@@ -889,7 +1018,7 @@ bool ua_open_usb(char *err, unsigned errlen)
     U(USBCMD) = (U(USBCMD) & ~(CMD_ASE | CMD_PSE)) | CMD_RUN;
     S.host_started = true;
     wait_reg(USBSTS, STS_HALT, 0, 30);
-    watch(300, port_connected);
+    if (!watch(300, port_connected)) return fail(err, errlen, "USB 5 V over-current: switched off");
     if (!port_connected()) return fail(err, errlen, "No device on the USB port");
     U(PORTSC) = (U(PORTSC) & ~(PO_CSC | PO_PEC | PO_EN)) | PO_RESET;
     hw_wait_ms(55);
@@ -1082,7 +1211,10 @@ static bool as_it_was(void)
     bool ok = port_connected() && (U(PORTSC) & PO_EN) && role_host();
     if (ok) ok = control_in(0x81, 10, 0, S.st.iface, 1) == 1 && S.data_buf[0] == S.st.alt &&
                  (S.st.proto != 0x20 || (uac2_get_rate(&rate) && rate == S.rate));
-    if (!ok) ok = port_connected() && (U(PORTSC) & PO_EN) && role_host() && usb_apply_rate(S.rate);
+    if (!ok && port_connected() && (U(PORTSC) & PO_EN) && role_host()) {
+        ok = (S.info.uac2 || control(0x01, 11, S.st.alt, S.st.iface, NULL, 0) >= 0) && usb_apply_rate(S.rate);
+        if (ok && !S.info.uac2) uac1_playback();
+    }
     lg("back after %lu ms: %s", (unsigned long)(hw_ms() - S.seen), ok ? "as it was" : "somebody has used the earphones");
     S.seen = hw_ms();
     S.taken = !ok;

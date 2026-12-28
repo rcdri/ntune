@@ -12,6 +12,18 @@ sh tests/pc/run.sh                 # the corner's rule, the queue, the library, 
 Needs gcc with 32-bit support (`gcc-multilib`), Python with Pillow and numpy, ffmpeg. The decoders, the tag reader and the cover
 code are built from nTune's own sources, for 32 bits, with the address and undefined-behaviour sanitizers on.
 
+To run the USB tests alone from the repository root, use the commands below.
+The simulated controller exercises host negotiation, direct AB13X playback,
+a microphone-first configuration, a high-speed hub with a full-speed audio
+device on its second port, split transfers, pause, resume and disconnect.
+The last two arguments set the number of random configurations and the seed.
+
+```sh
+gcc -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+  -Isrc -Itests/pc/inc tests/pc/usbparse.c -o /tmp/ntune-usbparse
+/tmp/ntune-usbparse 500000 19
+```
+
 ## In the emulator (`emu/`)
 
 They need the `nspire-kit` installed: a calculator in an emulator, driven from Python (`fbctl`, `emu.py`, `mtp.py`, `calc/`; from December 28, 2026
