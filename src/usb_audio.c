@@ -4,7 +4,7 @@
  * real hardware through a passive adapter. What is new here is that the
  * stream is a non-blocking pump driven by the player's main loop, can be
  * stopped/restarted (pause, seek, skip), and can change the sample rate. */
-/* The descriptors of transfers (Qtd, Qh, Itd), qtd_init() and the layout of a control transfer come from nMedia
+/* The descriptors of transfers (Qtd, Qh, Itd, Sitd), qtd_init() and the layout of control and split transfers come from nMedia
  * (https://github.com/GigaZelensky/Nspire-MediaPlayer-Ndless, Copyright (C) 2026 GigaZelensky, GPL v3), modified. */
 #include "usb_audio.h"
 #include "hw.h"
@@ -96,6 +96,11 @@ void ua_save_log(const char *path)
 typedef struct { uint32_t next, alt, token, buffer[5]; } Qtd;
 typedef struct { uint32_t next, info1, info2, current; Qtd overlay; uint32_t pad[4]; } Qh;
 typedef struct { uint32_t next, transaction[8], buffer[7]; } Itd;
+typedef struct { uint32_t next, endpoint, schedule, state, buffer[2], back, pad[9]; } Sitd;      /* as large as an Itd, and in its place */
+typedef char sitd_fits[sizeof(Sitd) == sizeof(Itd) ? 1 : -1];
+
+/* How a device is reached. A full-speed one behind a high-speed hub is spoken to through that hub's translator: hub and port are in tt. */
+typedef struct { uint8_t addr, speed, mps, tt_hub, tt_port; } Route;
 
 typedef struct {
     bool valid;
@@ -123,7 +128,10 @@ static struct {
     Stream st;
     UaInfo info;
     uint32_t rate;
-    unsigned dev_speed, ep0_mps, dev_addr;
+    Route dev, hub;                     /* what control() talks to: the earphones, in the end; and the hub they are at, if any */
+    uint8_t hub_port, next_addr;
+    bool hub_seen, hub_full;            /* for the message: there is a hub, and something at it */
+    uint32_t hub_looked;
     /* dma */
     uint8_t *ctl_raw, *iso_raw;
     Qh *qh;
@@ -137,7 +145,7 @@ static struct {
     uint32_t last_fr, last_ms, elapsed, next, checked, base, acc, end_next;
     uint32_t t0_ms;
     UaTag tags[RINGN];
-    uint32_t txn[RINGN];
+    uint32_t txn[RINGN];                /* how long each packet is */
     bool paused;
     UaTag now;
     unsigned errors, late;
@@ -286,7 +294,7 @@ static void qtd_init(Qtd *q, void *buffer, unsigned length, unsigned pid, unsign
 }
 
 /* One control transfer (otgprobe / nMedia layout). IN data left in data_buf. */
-static int control(uint8_t type, uint8_t req, uint16_t value, uint16_t index, const void *out, uint16_t length)
+static int control_once(uint8_t type, uint8_t req, uint16_t value, uint16_t index, const void *out, uint16_t length)
 {
     bool input = (type & 0x80) != 0;
     if (length > 4096) length = 4096;
@@ -306,9 +314,9 @@ static int control(uint8_t type, uint8_t req, uint16_t value, uint16_t index, co
     qtd[0].next = (uint32_t)(uintptr_t)(qtd + (length ? 1 : 2));
     qtd[1].next = qtd[1].alt = (uint32_t)(uintptr_t)(qtd + 2);
     qh->next = (uint32_t)(uintptr_t)qh | 2;
-    qh->info1 = S.dev_addr | ((uint32_t)S.ep0_mps << 16) | (1u << 14) | (1u << 15) |
-                (S.dev_speed == 2 ? 2u << 12 : (S.dev_speed == 1 ? 1u << 12 : 0u) | (1u << 27)) | (4u << 28);
-    qh->info2 = 1u << 30;
+    qh->info1 = S.dev.addr | ((uint32_t)S.dev.mps << 16) | (1u << 14) | (1u << 15) |
+                (S.dev.speed == 2 ? 2u << 12 : (S.dev.speed == 1 ? 1u << 12 : 0u) | (1u << 27)) | (4u << 28);
+    qh->info2 = (1u << 30) | (S.dev.tt_hub ? 1u << 11 : 0u) | ((uint32_t)S.dev.tt_hub << 16) | ((uint32_t)S.dev.tt_port << 23);
     qh->overlay.next = (uint32_t)(uintptr_t)qtd;
     qh->overlay.alt = 1;
     hw_dma_clean(sb, 4096 * 2);
@@ -341,6 +349,19 @@ static int control(uint8_t type, uint8_t req, uint16_t value, uint16_t index, co
     wait_reg(USBSTS, STS_ASS, 0, 50);
     hw_dma_invalidate(db, 4096);
     return result;
+}
+static int control(uint8_t type, uint8_t req, uint16_t value, uint16_t index, const void *out, uint16_t length)
+{
+    int n = control_once(type, req, value, index, out, length);
+    if (n < 0 && S.dev.tt_hub) {
+        /* what was given up may still be in the hub's translator, which then takes nothing new: CLEAR_TT_BUFFER, both directions */
+        Route dev = S.dev;
+        S.dev = (Route){.addr = dev.tt_hub, .speed = 2, .mps = 64};
+        control_once(0x23, 8, (uint16_t)(dev.addr << 4 | 0x8000u), 1, NULL, 0);
+        control_once(0x23, 8, (uint16_t)(dev.addr << 4), 1, NULL, 0);
+        S.dev = dev;
+    }
+    return n;
 }
 static int control_in(uint8_t type, uint8_t req, uint16_t value, uint16_t index, uint16_t length)
 {
@@ -584,22 +605,108 @@ static bool fail(char *err, unsigned errlen, const char *msg)
     return false;
 }
 
-static bool enumerate(char *err, unsigned errlen)
+/* ------------------------------------------------------------ hubs */
+#define HUB_DEPTH 4             /* hubs one behind the other: a dock often has two */
+#define PORT_CONN  0x0001u
+#define PORT_ON    0x0002u
+#define PORT_LOW   0x0200u
+#define PORT_HIGH  0x0400u
+#define PORT_WAS_RESET (0x10u << 16)
+static bool hub_port(unsigned port, uint32_t *status)
 {
-    S.dev_speed = CSR_SPEED(U(OTGCSR));
-    S.dev_addr = 0;
-    S.info.speed = S.dev_speed;
-    S.ep0_mps = S.dev_speed == 2 ? 64 : 8;
+    if (control_in(0xA3, 0, 0, (uint16_t)port, 4) != 4) return false;
+    *status = le32(S.data_buf);
+    return true;
+}
+static bool hub_set(unsigned port, unsigned feature) { return control(0x23, 3, (uint16_t)feature, (uint16_t)port, NULL, 0) >= 0; }
+static bool hub_clear(unsigned port, unsigned feature) { return control(0x23, 1, (uint16_t)feature, (uint16_t)port, NULL, 0) >= 0; }
+
+static const char *look_at(Stream *best, unsigned depth);
+/* S.dev is a hub with an address: is there sound behind it? If so S.dev is what makes it, and *best how. */
+static bool look_behind(uint8_t cfg, Stream *best, unsigned depth)
+{
+    Route hub = S.dev;
+    S.hub_seen = true;
+    if (control(0x00, 9, cfg, 0, NULL, 0) < 0) return false;
+    if (control_in(0xA0, 6, 0x2900, 0, 15) < 7) return false;
+    unsigned ports = S.data_buf[2], good = S.data_buf[5] * 2u;
+    lg("hub at address %u: %u ports, on after %u ms", hub.addr, ports, good);
+    if (ports > 15) ports = 15;
+    for (unsigned p = 1; p <= ports; ++p) hub_set(p, 8);                /* PORT_POWER */
+    hw_wait_ms(good > 100 ? good : 100);
+    uint32_t tried = 0;
+    /* what is built in may take its time to show up */
+    for (uint32_t t0 = hw_ms(); hw_ms() - t0 < 1000; hw_wait_ms(50)) {
+        for (unsigned p = 1; p <= ports; ++p) {
+            uint32_t st, now;
+            if ((tried & (1u << p)) || S.next_addr > 100) continue;
+            if (!hub_port(p, &st)) return false;                        /* (S.dev is the hub here) */
+            if (!(st & PORT_CONN)) continue;
+            tried |= 1u << p;
+            S.hub_full = true;
+            hw_wait_ms(100);                                            /* it is being pushed in, maybe */
+            hub_clear(p, 16);                                           /* C_PORT_CONNECTION */
+            if (!hub_set(p, 4)) continue;                               /* PORT_RESET */
+            now = 0;
+            for (uint32_t t1 = hw_ms(); hw_ms() - t1 < 500 && !(now & PORT_WAS_RESET); hw_wait_ms(10))
+                if (!hub_port(p, &now)) return false;
+            hub_clear(p, 20);                                           /* C_PORT_RESET */
+            hw_wait_ms(20);
+            lg("hub %u port %u: %08lx, then %08lx", hub.addr, p, (unsigned long)st, (unsigned long)now);
+            if ((now & (PORT_CONN | PORT_ON)) != (PORT_CONN | PORT_ON)) continue;
+            if (now & PORT_LOW) { hub_clear(p, 1); continue; }          /* a keyboard, a mouse: low speed knows no sound */
+            S.dev = (Route){.speed = now & PORT_HIGH ? 2 : 0};
+            if (S.dev.speed != 2) {
+                S.dev.tt_hub = hub.speed == 2 ? hub.addr : hub.tt_hub;
+                S.dev.tt_port = hub.speed == 2 ? (uint8_t)p : hub.tt_port;
+            }
+            const char *why = look_at(best, depth + 1);
+            if (best->valid) {
+                if (!S.hub_port) { S.hub = hub; S.hub_port = (uint8_t)p; }
+                return true;
+            }
+            lg("hub %u port %u: %s", hub.addr, p, why);
+            bool nameless = !S.dev.addr;
+            S.dev = hub;
+            if (nameless) hub_clear(p, 1);                              /* PORT_ENABLE off: address 0 is for the next one */
+        }
+    }
+    return false;
+}
+/* are they still at their hub? The port of the calculator does not say so. (Not from the display timer.) */
+static bool at_hub(void)
+{
+    if (!S.hub_port || hw_ms() - S.hub_looked < 1000) return true;
+    Route dev = S.dev;
+    uint32_t st;
+    S.dev = S.hub;
+    bool ok = hub_port(S.hub_port, &st) || hub_port(S.hub_port, &st);
+    S.dev = dev;
+    S.hub_looked = hw_ms();
+    if (ok && (st & (PORT_CONN | PORT_ON)) == (PORT_CONN | PORT_ON)) return true;
+    lg("hub port %u: %08lx", S.hub_port, ok ? (unsigned long)st : 0xffffffffUL);
+    return false;
+}
+
+/* A device that has just been reset, at address 0: S.dev says how to reach it. It gets an address; *best is valid afterwards if there is
+ * sound in it, or behind it. Otherwise: why not. */
+static const char *look_at(Stream *best, unsigned depth)
+{
+    S.dev.addr = 0;
+    S.info.speed = S.dev.speed;
+    S.info.product[0] = 0;
+    S.dev.mps = S.dev.speed == 2 ? 64 : 8;
     int n = control_in(0x80, 6, 0x0100, 0, 8);
-    if (n < 8) return fail(err, errlen, "The USB device did not answer (device descriptor)");
-    S.ep0_mps = S.data_buf[7] ? S.data_buf[7] : S.ep0_mps;
+    if (n < 8) return "The USB device did not answer (device descriptor)";
+    S.dev.mps = S.data_buf[7] ? S.data_buf[7] : S.dev.mps;
     n = control_in(0x80, 6, 0x0100, 0, 18);
-    if (n < 18) return fail(err, errlen, "The USB device did not answer (device descriptor)");
+    if (n < 18) return "The USB device did not answer (device descriptor)";
     uint8_t dev[18];
     memcpy(dev, S.data_buf, 18);
     S.info.vid = (uint16_t)(dev[8] | dev[9] << 8);
     S.info.pid = (uint16_t)(dev[10] | dev[11] << 8);
-    lg("device: usb %x.%02x vid=%04x pid=%04x configs=%u", dev[3], dev[2], S.info.vid, S.info.pid, dev[17]);
+    lg("device: usb %x.%02x vid=%04x pid=%04x configs=%u class=%u speed=%u tt=%u/%u", dev[3], dev[2], S.info.vid, S.info.pid, dev[17],
+       dev[4], S.dev.speed, S.dev.tt_hub, S.dev.tt_port);
     if (dev[15]) {
         n = control_in(0x80, 6, (uint16_t)(0x0300 | dev[15]), 0x0409, 255);
         if (n > 2) {
@@ -611,12 +718,12 @@ static bool enumerate(char *err, unsigned errlen)
         }
     }
     if (!S.info.product[0]) snprintf(S.info.product, sizeof S.info.product, "USB audio %04x:%04x", S.info.vid, S.info.pid);
-    if (control(0x00, 5, 1, 0, NULL, 0) < 0) return fail(err, errlen, "SET_ADDRESS failed");
+    uint8_t addr = ++S.next_addr;
+    if (control(0x00, 5, addr, 0, NULL, 0) < 0) return "SET_ADDRESS failed";
     hw_wait_ms(10);
-    S.dev_addr = 1;
+    S.dev.addr = addr;
 
-    Stream best;
-    memset(&best, 0, sizeof best);
+    uint8_t first = 1;
     for (unsigned c = 0; c < dev[17] && c < 4; ++c) {
         n = control_in(0x80, 6, (uint16_t)(0x0200 | c), 0, 9);
         if (n < 9) continue;
@@ -625,10 +732,24 @@ static bool enumerate(char *err, unsigned errlen)
         n = control_in(0x80, 6, (uint16_t)(0x0200 | c), 0, (uint16_t)total);
         if (n < 9) continue;
         memcpy(cfgbuf, S.data_buf, (size_t)n);
+        if (!c) first = cfgbuf[5];
         lg("configuration %u: value %u, %d bytes", c, cfgbuf[5], n);
-        parse_config(cfgbuf, n, &best);
+        parse_config(cfgbuf, n, best);
     }
-    if (!best.valid) return fail(err, errlen, "This USB device has no usable audio output");
+    if (best->valid) return NULL;
+    if (dev[4] == 9 && depth < HUB_DEPTH && look_behind(first, best, depth)) return NULL;
+    if (S.hub_seen && !depth)
+        return S.hub_full ? "Nothing at the USB hub has a usable audio output" : "There is nothing plugged into the USB hub";
+    return "This USB device has no usable audio output";
+}
+
+static bool enumerate(char *err, unsigned errlen)
+{
+    Stream best;
+    memset(&best, 0, sizeof best);
+    S.dev = (Route){.speed = (uint8_t)CSR_SPEED(U(OTGCSR))};
+    const char *why = look_at(&best, 0);
+    if (!best.valid) return fail(err, errlen, why);
     S.st = best;
     S.info.uac2 = best.proto == 0x20;
     S.info.uac = S.info.uac2 ? 2 : 1;
@@ -899,6 +1020,32 @@ void ua_close(void)
 static volatile int on_timer;
 static bool lost(const char *why);
 void ua_log_irqs(const char *tag);
+/* Packet r of `bytes`, for the frame list: an iTD, or for a full-speed device at a high-speed hub a siTD, which gives it to the hub in
+ * pieces of 188 bytes, one in each eighth of a millisecond. The controller changes both, so they are made again after a pause. */
+static uint32_t put_packet(unsigned r, unsigned bytes)
+{
+    uintptr_t pk = (uintptr_t)(S.pkts + r * PKT), page = pk & ~(uintptr_t)4095;
+    Itd *it = S.itds + r;
+    memset(it, 0, sizeof *it);
+    it->next = 1;
+    if (S.dev.tt_hub) {
+        Sitd *si = (Sitd *)(void *)it;
+        unsigned parts = bytes ? (bytes + 187) / 188 : 1;
+        si->endpoint = S.dev.addr | ((uint32_t)(S.st.ep & 15) << 8) | ((uint32_t)S.dev.tt_hub << 16) | ((uint32_t)S.dev.tt_port << 24);
+        si->schedule = (1u << parts) - 1;
+        si->state = 0x80u | (bytes << 16);
+        si->buffer[0] = (uint32_t)pk;
+        si->buffer[1] = (uint32_t)(page + 4096) | parts | (parts > 1 ? 1u << 3 : 0);
+        si->back = 1;
+    } else {
+        it->buffer[0] = (uint32_t)page | S.dev.addr | ((uint32_t)(S.st.ep & 15) << 8);
+        it->buffer[1] = (uint32_t)(page + 4096) | S.st.maxpkt;
+        it->buffer[2] = (uint32_t)(page + 8192) | 1;
+        it->transaction[0] = 0x80000000u | (bytes << 16) | ((uint32_t)pk & 4095u);
+    }
+    hw_dma_clean(it, sizeof *it);
+    return (uint32_t)(uintptr_t)it | (S.dev.tt_hub ? 4u : 0u);
+}
 static uint32_t frame_clock(void)
 {
     if (S.kind == UA_USB) return (U(FRINDEX) >> 3) & 1023u;
@@ -1016,10 +1163,7 @@ bool ua_resume(void)
     if (S.kind == UA_USB) {
         for (uint32_t k = S.checked; k < S.next; ++k) {
             unsigned r = k & (RINGN - 1);
-            Itd *it = S.itds + r;
-            it->transaction[0] = S.txn[r];
-            hw_dma_clean(it, sizeof *it);
-            S.flist[(S.base + k) & 1023u] = (uint32_t)(uintptr_t)it;
+            S.flist[(S.base + k) & 1023u] = put_packet(r, S.txn[r]);
         }
         hw_dma_clean(S.flist, 4096);
         U(PERIODIC) = (uint32_t)(uintptr_t)S.flist;
@@ -1036,6 +1180,14 @@ bool ua_is_paused(void) { return S.paused; }
 bool ua_present(void)
 {
     if (S.kind != UA_USB || port_connected()) return true;
+    S.error = "The USB audio device was unplugged";
+    return false;
+}
+
+/* The same for one at a hub, where the port says nothing: the hub is asked, once a second. From nTune's task alone, while nothing is played. */
+bool ua_still_at_hub(void)
+{
+    if (S.kind != UA_USB || (S.running && !S.paused) || at_hub()) return true;
     S.error = "The USB audio device was unplugged";
     return false;
 }
@@ -1093,9 +1245,8 @@ bool ua_pump(UaFill fill, void *ctx, unsigned lead_ms, unsigned avail)
         if (S.kind == UA_USB) {
             Itd *it = S.itds + r;
             hw_dma_invalidate(it, sizeof *it);
-            if (it->transaction[0] & 0xf0000000u) {
-                if (S.errors++ < 6 && !on_timer) lg("iso frame %lu status %08lx", (unsigned long)S.checked, (unsigned long)it->transaction[0]);
-            }
+            uint32_t bad = S.dev.tt_hub ? ((Sitd *)(void *)it)->state & 0x3ff00fcu : it->transaction[0] & 0xf0000000u;
+            if (bad && S.errors++ < 6 && !on_timer) lg("iso frame %lu status %08lx", (unsigned long)S.checked, (unsigned long)bad);
             uint32_t slot = (S.base + S.checked) & 1023u;
             S.flist[slot] = 1;
             hw_dma_clean(S.flist + slot, 4);
@@ -1132,7 +1283,6 @@ bool ua_pump(UaFill fill, void *ctx, unsigned lead_ms, unsigned avail)
             if (S.kind == UA_USB) {
                 unsigned bytes = frames * bytes_per;
                 if (bytes > S.st.maxpkt || bytes > PKT) return lost("Packet larger than the endpoint allows");
-                Itd *it = S.itds + r;
                 uint8_t *pk = S.pkts + r * PKT;
                 unsigned ch = S.st.channels, ss = S.st.subslot;
                 if (ch == 2 && ss == 2) {
@@ -1145,17 +1295,10 @@ bool ua_pump(UaFill fill, void *ctx, unsigned lead_ms, unsigned avail)
                             for (unsigned k = 0; k < ss; ++k) pk[(i * ch + c) * ss + k] = (uint8_t)(x >> (8 * k));
                         }
                 }
-                memset(it, 0, sizeof *it);
-                it->next = 1;
-                uintptr_t page = (uintptr_t)pk & ~(uintptr_t)4095;
-                it->buffer[0] = (uint32_t)page | S.dev_addr | ((uint32_t)(S.st.ep & 15) << 8);
-                it->buffer[1] = (uint32_t)(page + 4096) | S.st.maxpkt;
-                it->buffer[2] = (uint32_t)(page + 8192) | 1;
-                it->transaction[0] = S.txn[r] = 0x80000000u | (bytes << 16) | ((uint32_t)(uintptr_t)pk & 4095u);
                 hw_dma_clean(pk, bytes ? bytes : 4);
-                hw_dma_clean(it, sizeof *it);
+                S.txn[r] = bytes;
                 uint32_t slot = (S.base + S.next) & 1023u;
-                S.flist[slot] = (uint32_t)(uintptr_t)it;
+                S.flist[slot] = put_packet(r, bytes);
                 hw_dma_clean(S.flist + slot, 4);
             }
             ++S.next;
@@ -1181,6 +1324,7 @@ bool ua_pump(UaFill fill, void *ctx, unsigned lead_ms, unsigned avail)
             S.taken = (R8(GPIO0_OUT) & VBUS_N) != 0;        /* not pulled out: somebody has switched our 5 V off */
             return lost("USB audio device disconnected");
         }
+        if (!on_timer && !at_hub()) return lost("USB audio device disconnected");
         if (sts & STS_HSE) return lost("USB host system error");
         /* they are in, but the port is off, or it is not our schedule that runs. (When they are pulled out it may look so for a moment.) */
         if ((po & PO_EN) && (sts & STS_PSS) && U(PERIODIC) == S.list_reads) S.odd = 0;

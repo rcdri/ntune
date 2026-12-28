@@ -63,6 +63,7 @@ void ua_pause(void);               /* keep queued audio */
 bool ua_resume(void);
 bool ua_is_paused(void);
 bool ua_present(void);
+bool ua_still_at_hub(void);
 /* Around calls from the display timer, whose stack is too small for the log. */
 void ua_on_timer(bool yes);
 bool ua_running(void);

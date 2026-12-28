@@ -93,6 +93,8 @@ PLAN = """
   * devices        nd    real -n 45
     devices        used  real -n 40 --seed 2
     devices        music real -n 40 --seed 3
+  * hub            nd    real
+    hub            music real --seed 2
   * clock          nd    real -n 15
     clock          ntnd  real -n 15 --seed 2
     clock          music real -n 15 --seed 3

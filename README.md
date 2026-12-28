@@ -2,7 +2,8 @@
 
 A music player for the TI-Nspire CX II (Ndless r2023). It plays through USB-C EarPods
 (or another USB Audio Class 1 or 2 device) in the top port, behind a **passive** USB-C to
-mini-USB adapter. You don't need an OTG adapter.
+mini-USB adapter. You don't need an OTG adapter. Earphones or a USB sound card in a USB hub, or in a dock or an
+adapter with a hub inside, work too.
 
 ## Install or update
 
@@ -184,7 +185,7 @@ is about its looks.
 Copyright (C) 2026 [rcdri](https://github.com/rcdri). GNU GPL v3 or later, see [LICENSE](LICENSE). Fonts are Inter (SIL Open Font
 License), rendered to 4-bit bitmaps by `tools/mkfont.py`. Third-party code:
 
-* `src/usb_audio.c`, `src/hw.c`: how a USB transfer is described and set up, and the cache maintenance for it, are from
+* `src/usb_audio.c`, `src/hw.c`: how a USB transfer is described and set up, also through a hub, and the cache maintenance for it, are from
   [nMedia](https://github.com/GigaZelensky/Nspire-MediaPlayer-Ndless), (C) 2026 GigaZelensky, GPL v3, modified
 * `nlayer`: [nLayer](https://github.com/rcdri/nLayer), what lets nTune live beside TI-OS, (C) 2026 rcdri, Mozilla Public License 2.0
 * libmad (GPL v2 or later, (C) Underbit Technologies, `src/mad/COPYING`)

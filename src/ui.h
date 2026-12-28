@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-#define NTUNE_VERSION "1.4.0"
+#define NTUNE_VERSION "1.4.1"
 
 typedef struct {
     int accent;          /* index into the accent palette */

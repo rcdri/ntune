@@ -796,7 +796,8 @@ static void audio_task(void)
             wake = ua_drained() || lost_flag;   /* the GUI side has something to do: player_service */
         } else {
             task_last = 0;
-            if (g_os_live && !hw_irqs_are_off() && port_gone()) lost_flag = wake = true;
+            if (g_os_live && !hw_irqs_are_off() && (port_gone() || (output_open && !hold && state != PS_PLAYING && !lost_flag && !ua_still_at_hub())))
+                lost_flag = wake = true;
         }
         task_busy = false;
         hw_barrier();
