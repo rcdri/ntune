@@ -1,5 +1,6 @@
 #include "osptr.h"
 #include "hw.h"
+#include "osmap.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -121,7 +122,7 @@ static bool os_exact(void)
     if (exact < 0) {
         static const uint32_t head[8] = {0xe92d0070u, 0xe26240d0u, 0xe1a03804u, 0xe1a03823u,
                                          0xe1b04803u, 0xe1c010b0u, 0xe1c020b2u, 0x4a000011u};
-        exact = !memcmp((const void *)OS_CURSOR_SET, head, sizeof head);
+        exact = OS_SAME(OS_CURSOR_SET, head);
     }
     return exact;
 }
@@ -178,11 +179,11 @@ static bool os_tip(int *x, int *y)
     if (ok < 0) {
         static const uint32_t get[4] = {0xe59f3004u, 0xe5930180u, 0xe12fff1eu, 0x113c3868u};
         static const uint32_t store[4] = {0xe59d3018u, 0xe5843010u, 0xe59d101cu, 0xe584100cu};
-        ok = os_touch_exact() && !memcmp((const void *)0x1000e7c4u, get, sizeof get) &&
-             !memcmp((const void *)0x1001dd8cu, store, sizeof store);
+        ok = os_touch_exact() && OS_SAME(0x1000e7c4u, get) &&
+             OS_SAME(0x1001dd8cu, store);
     }
     if (!ok) return false;
-    uint32_t ev = R32(0x113c3868u + 0x180u);
+    uint32_t ev = R32(os_at(0x113c3868u) + 0x180u);
     if (ev < 0x10000000u || ev >= 0x14000000u || (ev & 3u)) return false;
     int px = (int)R32(ev + 12u), py = (int)R32(ev + 16u);
     if (px < 0 || px > 319 || py < 0 || py > 239) return false;
@@ -203,8 +204,8 @@ bool osptr_move_by(int dx, int dy)
         static const uint32_t site[6] = {0xe28d102cu, 0xe3a02001u, 0xe3a03000u, 0xe59f029cu, 0xeb0e1f5au, 0xeafffff7u};
         static const uint32_t send[8] = {0xe92d41f0u, 0xe24dd030u, 0xe1a06003u, 0xe1a04000u,
                                          0xe1a05001u, 0xe1a07002u, 0xeb021600u, 0xe59f042cu};
-        ok = os_touch_exact() && !memcmp((const void *)0x1001e0d0u, site, sizeof site) &&
-             R32(0x1001e380u) == 0x1144deacu && !memcmp((const void *)0x103a5e50u, send, sizeof send);
+        ok = os_touch_exact() && OS_SAME(0x1001e0d0u, site) &&
+             R32(os_at(0x1001e380u)) == os_at(0x1144deacu) && OS_SAME(0x103a5e50u, send);
     }
     if (!ok || (!dx && !dy)) return false;
     if (dx < -1000) dx = -1000;
@@ -212,7 +213,7 @@ bool osptr_move_by(int dx, int dy)
     if (dy < -1000) dy = -1000;
     if (dy > 1000) dy = 1000;
     uint32_t msg = 0x0C000000u | ((uint32_t)dx & 0x1FFFu) | (((uint32_t)dy & 0x1FFFu) << 13);
-    return ((int (*)(void *, void *, unsigned, unsigned))0x103a5e50u)((void *)0x1144deacu, &msg, 1, 0) == 0;
+    return ((int (*)(void *, void *, unsigned, unsigned))os_at(0x103a5e50u))((void *)os_at(0x1144deacu), &msg, 1, 0) == 0;
 }
 
 void osptr_describe(char *buf, unsigned len)
@@ -233,7 +234,7 @@ void osptr_describe(char *buf, unsigned len)
  * 0x1001e9bc indexes: entry 0 is Pointer Speed (0 Slow, 2 Normal, 4 Fast),
  * bit 0 of entry 4 is "Enable tapping to click". Read only where that reader
  * and its table pointer are byte-for-byte the ones checked. */
-#define OS_TOUCH_PARAMS 0x113c4a70u
+#define OS_TOUCH_PARAMS os_at(0x113c4a70u)
 static int touch_exact = -1;
 static bool os_touch_exact(void)
 {
@@ -241,8 +242,8 @@ static bool os_touch_exact(void)
         static const uint32_t rd[4] = {0xe350000cu, 0x979ff100u, 0xea00000fu, 0x1001ea10u};
         static const uint32_t p0[3] = {0xe59f3088u, 0xe1d300b0u, 0xe12fff1eu};
         static const uint32_t p4[3] = {0xe59f3058u, 0xe1d300b8u, 0xe12fff1eu};
-        touch_exact = !memcmp((const void *)0x1001e9bcu, rd, sizeof rd) && !memcmp((const void *)0x1001ea10u, p0, sizeof p0) &&
-                      !memcmp((const void *)0x1001ea40u, p4, sizeof p4) && R32(0x1001eaa0u) == OS_TOUCH_PARAMS;
+        touch_exact = OS_SAME(0x1001e9bcu, rd) && OS_SAME(0x1001ea10u, p0) &&
+                      OS_SAME(0x1001ea40u, p4) && R32(os_at(0x1001eaa0u)) == OS_TOUCH_PARAMS;
     }
     return touch_exact > 0;
 }
@@ -265,15 +266,15 @@ int osptr_tap_setting(void)
  * flags at boot, and the driver hands TI-OS its pointer speed tables, whose
  * address it keeps at 0x11439cb0: 0x10c4e2e8 (CapTIvate) or 0x10c4e4c0
  * (Synaptics). Trusted only where the table there holds those exact values. */
-#define OS_PAD_TABLES 0x11439cb0u
+#define OS_PAD_TABLES os_at(0x11439cb0u)
 int osptr_pad_type(void)
 {
     if (!os_touch_exact()) return -1;
     static const int32_t cap[16] = {5, 60, 30, 14, 4, 1, 50, 40, 20, 10, 5, 40, 40, 40, 40, 40};
     static const int32_t syn[16] = {5, 11, 9, 7, 4, 1, 140, 110, 150, 110, 90, 50, 50, 100, 100, 100};
     uint32_t t = R32(OS_PAD_TABLES);
-    if (t == 0x10c4e2e8u && !memcmp((const void *)t, cap, sizeof cap)) return 0;
-    if (t == 0x10c4e4c0u && !memcmp((const void *)t, syn, sizeof syn)) return 1;
+    if (t == os_at(0x10c4e2e8u) && !memcmp((const void *)t, cap, sizeof cap)) return 0;
+    if (t == os_at(0x10c4e4c0u) && !memcmp((const void *)t, syn, sizeof syn)) return 1;
     return -1;
 }
 
@@ -296,11 +297,11 @@ static int awake(void)
         static const uint32_t clock[9] = {0xe59f0090u, 0xe5842008u, 0xe5803004u, 0xeb000533u, 0xe3a01001u, 0xe3a02000u,
                                           0xe584100cu, 0xe5852000u, 0xe5840000u};
         static const uint32_t data[3] = {0x113c4a90u, 0x1148d1fcu, 0x1140a698u};
-        ok = os_touch_exact() && !memcmp((const void *)0x1001e000u, expiry, sizeof expiry) &&
-             !memcmp((const void *)0x100202d0u, clock, sizeof clock) && !memcmp((const void *)0x1002035cu, data, sizeof data);
+        ok = os_touch_exact() && OS_SAME(0x1001e000u, expiry) &&
+             OS_SAME(0x100202d0u, clock) && OS_SAME(0x1002021cu, data);
     }
     if (!ok) return -1;
-    return R32(0x1140a698u) != 0 || (R32(0x1148d1fcu) == 7u && R32(0x113c4a90u + 12u) && R32(0x113c4a90u + 8u));
+    return R32(os_at(0x1140a698u)) != 0 || (R32(os_at(0x1148d1fcu)) == 7u && R32(os_at(0x113c4a90u) + 12u) && R32(os_at(0x113c4a90u) + 8u));
 }
 
 /* Is a finger on the pad: TI-OS's touch state (0x1144dcb8) + 4, set from every
@@ -318,10 +319,10 @@ int osptr_touching(void)
     if (ok < 0) {
         static const uint32_t set[8] = {0xe5d4152du, 0xe5942004u, 0xe251e000u, 0x13a0e001u,
                                         0xe5842008u, 0xe584e004u, 0xe5940008u, 0xe59f3758u};
-        ok = os_touch_exact() && !memcmp((const void *)0x1001ce48u, set, sizeof set) && R32(0x1001d5c4u) == 0x1144dcb8u;
+        ok = os_touch_exact() && OS_SAME(0x1001ce48u, set) && R32(os_at(0x1001d5c4u)) == os_at(0x1144dcb8u);
     }
     if (!ok) return -1;
-    bool finger = R32(0x1144dcb8u + 4u) != 0, there = (R32(0x1144dcb8u + 0x52cu) & 0xFFu) != 0;
+    bool finger = R32(os_at(0x1144dcb8u) + 4u) != 0, there = (R32(os_at(0x1144dcb8u) + 0x52cu) & 0xFFu) != 0;
     if (finger && !there && !ghost) ++ghosts;
     ghost = finger && !there;
     return finger && there;
@@ -332,12 +333,12 @@ bool osptr_pad(uint16_t *x, uint16_t *y, bool *touch, bool *press, uint32_t *rep
 {
     int on = osptr_touching();
     if (on < 0) return false;
-    uint32_t xy = R32(0x1144dcb8u + 0x528u);
+    uint32_t xy = R32(os_at(0x1144dcb8u) + 0x528u);
     *x = (uint16_t)xy;
     *y = (uint16_t)(xy >> 16);
     *touch = on;
-    *press = on && R32(0x1144dcb8u + 0x534u) != 0;
-    *reports = R32(0x1144dcb8u + 0x110u);
+    *press = on && R32(os_at(0x1144dcb8u) + 0x534u) != 0;
+    *reports = R32(os_at(0x1144dcb8u) + 0x110u);
     return true;
 }
 
@@ -420,11 +421,11 @@ void osptr_settle(void)
                                           0xe1c01ab0u, 0xe1d320b0u, 0xe242c001u, 0xe1a0080cu, 0xe1a02820u, 0xe1a01802u,
                                           0xe3710801u, 0xe1c320b0u, 0x0a000002u, 0xe594001cu, 0xe8bd4010u, 0xeafffe7cu,
                                           0xebf0ed2au, 0xeafffffau, 0x1148823cu, 0x11488ab8u};
-        ok = awake() >= 0 && !memcmp((const void *)0x103ce078u, hide, sizeof hide);
+        ok = awake() >= 0 && OS_SAME(0x103ce078u, hide);
     }
-    if (!ok || awake() || R32(0x1148d1fcu) == 7u) return;               /* shown, or the clock itself */
-    int n = *(volatile const int16_t *)0x11488ab8u;
-    for (; n >= 0 && n < 8; --n) ((void (*)(void))0x103ce078u)();
+    if (!ok || awake() || R32(os_at(0x1148d1fcu)) == 7u) return;               /* shown, or the clock itself */
+    int n = *(volatile const int16_t *)os_at(0x11488ab8u);
+    for (; n >= 0 && n < 8; --n) ((void (*)(void))os_at(0x103ce078u))();
 }
 
 /* After every event TI-OS gives the program one second. Then its clock takes the
@@ -441,8 +442,8 @@ void osptr_not_busy(void)
                                           0xeb0003b3u, 0xe5950004u, 0xeb00045eu, 0xe3a03000u, 0xe5853004u, 0xe59f00b8u,
                                           0xe5906000u, 0xe3560007u, 0x0a000010u, 0xe595c00cu};
         static const uint32_t data[4] = {0x113c4a90u, 0x1148d1fcu, 0x1140a698u, 0x10c53d84u};
-        ok = awake() >= 0 && !memcmp((const void *)0x10020134u, end, sizeof end) &&
-             !memcmp((const void *)0x1002021cu, data, sizeof data);
+        ok = awake() >= 0 && OS_SAME(0x10020134u, end) &&
+             OS_SAME(0x1002021cu, data);
     }
-    if (ok) ((void (*)(void))0x10020134u)();
+    if (ok) ((void (*)(void))os_at(0x10020134u))();
 }

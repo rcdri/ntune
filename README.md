@@ -138,7 +138,7 @@ TI-OS stopped and a copy of TI-OS's pointer; the music ends when you leave.
 
 ## What has been tested
 
-nTune runs on a CX II-T with OS 6.4.0.74, Ndless r2023 and USB-C EarPods behind a passive adapter. Most of the testing happens
+nTune runs on the CX II-T and the CX II with OS 6.4.0.74, Ndless r2023 and USB-C EarPods behind a passive adapter. Most of the testing happens
 in an emulator, though: Firebird with that calculator and OS, and additions that model what matters here. Those are a USB-C headset behind
 the adapter, both kinds of touchpad with a trembling finger, TI-OS's charger, a computer on nDrive's port, sleep and wake-up, and the
 speed of the real processor with its caches, its memory and its flash chip, set from the logs of a CX II-T.
@@ -181,6 +181,8 @@ is about its looks.
 Copyright (C) 2026 [rcdri](https://github.com/rcdri). GNU GPL v3 or later, see [LICENSE](LICENSE). Fonts are Inter (SIL Open Font
 License), rendered to 4-bit bitmaps by `tools/mkfont.py`. Third-party code:
 
+* `src/usb_audio.c`, `src/hw.c`: how a USB transfer is described and set up, and the cache maintenance for it, are from
+  [nMedia](https://github.com/GigaZelensky/Nspire-MediaPlayer-Ndless), (C) 2026 GigaZelensky, GPL v3, modified
 * `src/resident.*`: from [nKits](https://github.com/Ziyang-Bai/nKits), (C) 2026 Ziyang-Bai, GPL v3, modified
 * libmad (GPL v2 or later, (C) Underbit Technologies, `src/mad/COPYING`)
 * dr_flac (public domain / MIT-0), stb_image (public domain / MIT; decoding at reduced size,

@@ -4,6 +4,8 @@
  * real hardware through a passive adapter. What is new here is that the
  * stream is a non-blocking pump driven by the player's main loop, can be
  * stopped/restarted (pause, seek, skip), and can change the sample rate. */
+/* The descriptors of transfers (Qtd, Qh, Itd), qtd_init() and the layout of a control transfer come from nMedia
+ * (https://github.com/GigaZelensky/Nspire-MediaPlayer-Ndless, Copyright (C) 2026 GigaZelensky, GPL v3), modified. */
 #include "usb_audio.h"
 #include "hw.h"
 #include "ostask.h"
@@ -487,7 +489,11 @@ static void restore_end(void)
 static void restore_all(void)
 {
     restore_begin();
-    if (S.regs_saved) watch(800, port_at_rest);
+    /* (not with watch(): on some CX IIs the controller calls it an error when our own 5 V go away, and they are still draining then) */
+    while (S.regs_saved && !port_at_rest() && hw_ms() - left_at < 800) {
+        hw_service();
+        if (!hw_irqs_are_off() && ostask_available()) ostask_sleep(1);
+    }
     restore_end();
 }
 
@@ -873,7 +879,7 @@ void ua_close_begin(void)
 bool ua_close_step(void)
 {
     if (!left) return true;
-    if (S.regs_saved && !port_at_rest() && hw_ms() - left_at < 800 && !(U(OTGISR) & (ISR_OVD | ISR_AVBUSERR))) return false;
+    if (S.regs_saved && !port_at_rest() && hw_ms() - left_at < 800) return false;
     restore_end();
     return true;
 }
@@ -881,7 +887,11 @@ void ua_close(void)
 {
     ua_close_begin();
     if (!left) return;
-    if (S.regs_saved) watch(800, port_at_rest);
+    /* (not with watch(): on some CX IIs the controller calls it an error when our own 5 V go away, and they are still draining then) */
+    while (S.regs_saved && !port_at_rest() && hw_ms() - left_at < 800) {
+        hw_service();
+        if (!hw_irqs_are_off() && ostask_available()) ostask_sleep(1);
+    }
     restore_end();
 }
 

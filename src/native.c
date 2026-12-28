@@ -4,6 +4,7 @@
  * so on, in nTune, the codecs and newlib itself, comes here. */
 #include "native.h"
 #include "hw.h"
+#include "osmap.h"
 #include "resident.h"
 #include "ostask.h"
 #include <os.h>
@@ -225,8 +226,10 @@ int __wrap_nuc_closedir(void *d) { return direct ? os.closedir(d) : __real_nuc_c
 static const volatile uint32_t *heap_pool(void)
 {
     static const uint32_t sig[4] = {0xe59f304cu, 0xe1a02005u, 0xe5930000u, 0xe28d1004u};
-    if (memcmp((const void *)0x1042086cu, sig, sizeof sig) || *(const volatile uint32_t *)0x104208c0u != 0x113260e8u) return NULL;
-    uint32_t p = *(const volatile uint32_t *)0x113260e8u;
+    static int ok = -1;
+    if (ok < 0) ok = OS_SAME(0x1042086cu, sig) && *(const volatile uint32_t *)os_at(0x104208c0u) == os_at(0x113260e8u);
+    if (!ok) return NULL;
+    uint32_t p = *(const volatile uint32_t *)os_at(0x113260e8u);
     if (p < 0x11000000u || p >= 0x14000000u || (p & 3u) || ((const volatile uint32_t *)p)[5] != 0x44594e41u) return NULL;
     return (const volatile uint32_t *)p;
 }

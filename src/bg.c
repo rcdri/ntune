@@ -11,6 +11,7 @@
 #include "player.h"
 #include "ui.h"
 #include "hw.h"
+#include "osmap.h"
 #include "ostask.h"
 #include "reopen.h"
 #include "build_id.h"
@@ -124,7 +125,7 @@ static void event(void *st, struct s_ns_event *e)
  * goes over-current and the host session dies (seen in the USB log). The
  * setters are replaced by the functions below, which do the same thing but
  * hold the pins in the "no cable" state while a session is guarded. */
-#define OS_GPIO_SET 0x10008f54u
+#define OS_GPIO_SET os_at(0x10008f54u)
 static int os_gpio_set(int pin, int value) { return ((int (*)(int, int))OS_GPIO_SET)(pin, value); }
 static int force_off(int x)
 {
@@ -146,13 +147,11 @@ static void charger_guard_install(void)
     };
     static const uint32_t gpio_set_head[4] = {0xe92d4030u, 0xe24dd02cu, 0xe1a04001u, 0xe1a05000u};
     /* only on the exact OS build this was read from */
-    for (int i = 0; i < 4; ++i)
-        if (((const volatile uint32_t *)OS_GPIO_SET)[i] != gpio_set_head[i]) { g_charger_guard = "different OS build"; return; }
-    for (int s = 0; s < 3; ++s)
-        for (int i = 0; i < 4; ++i)
-            if (((const volatile uint32_t *)site[s].at)[i] != site[s].w[i]) { g_charger_guard = "different OS build"; return; }
+    bool known = OS_SAME(0x10008f54u, gpio_set_head);
+    for (int s = 0; s < 3; ++s) known = known && OS_SAME(site[s].at, site[s].w);
+    if (!known) { g_charger_guard = "different OS build"; return; }
     for (int s = 0; s < 3; ++s) {
-        volatile uint32_t *p = (volatile uint32_t *)site[s].at;
+        volatile uint32_t *p = (volatile uint32_t *)os_at(site[s].at);
         p[0] = 0xe51ff004u;                     /* ldr pc, [pc, #-4] */
         p[1] = (uint32_t)(uintptr_t)site[s].fn;
         hw_sync_code((const void *)p, 8);

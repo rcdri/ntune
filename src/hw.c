@@ -1,3 +1,5 @@
+/* The cache maintenance for USB transfers comes from nMedia (https://github.com/GigaZelensky/Nspire-MediaPlayer-Ndless,
+ * Copyright (C) 2026 GigaZelensky, GPL v3), modified. */
 #include "hw.h"
 
 /* First timer of the 0x900C0000 block, programmed exactly like otgprobe /

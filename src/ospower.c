@@ -8,13 +8,14 @@
  * says so); and the opposite when the port is given back (0x10105970). */
 #include "ospower.h"
 #include "hw.h"
+#include "osmap.h"
 #include <stdint.h>
 #include <string.h>
 
-#define SET_PROVIDER 0x101052a8u        /* (provider, on) */
-#define SM_EVENT     0x10a045d4u        /* (state machine, event, 0, 0): into the power task's queue */
-#define POWER_SM     0x11305010u
-#define PROVIDERS    0x113ec8dcu        /* one word each */
+#define SET_PROVIDER os_at(0x101052a8u)        /* (provider, on) */
+#define SM_EVENT     os_at(0x10a045d4u)        /* (state machine, event, 0, 0): into the power task's queue */
+#define POWER_SM     os_at(0x11305010u)
+#define PROVIDERS    os_at(0x113ec8dcu)        /* one word each */
 #define CHARGER      2
 #define EV_ATTACHED  17u
 #define EV_REMOVED   14u
@@ -26,15 +27,15 @@ static bool exact(void)
     static int ok = -1;
     if (ok < 0) {
         static const struct { uint32_t at, w[5]; } sig[] = {
-            {SET_PROVIDER, {0xe92d4070u, 0xe59f5064u, 0xe1a0c001u, 0xe3510000u, 0xe59f105cu}},
-            {SM_EVENT, {0xe92d4070u, 0xe2505000u, 0xe1a04002u, 0xe24dd020u, 0xe1a06001u}},
+            {0x101052a8u, {0xe92d4070u, 0xe59f5064u, 0xe1a0c001u, 0xe3510000u, 0xe59f105cu}},
+            {0x10a045d4u, {0xe92d4070u, 0xe2505000u, 0xe1a04002u, 0xe24dd020u, 0xe1a06001u}},
             {0x101058a4u, {0xe59f00e8u, 0xe3a01011u, 0xe1a03002u, 0xe8bd4010u, 0xea23fb46u}},
             {0x10105808u, {0xe59f0184u, 0xe3a0100eu, 0xe1a03002u, 0xe8bd4010u, 0xea23fb6du}},
             {0x10105930u, {0xe3a00002u, 0xe3a01001u, 0xeaffffa0u, 0xe3a00003u, 0xe3a01001u}},
         };
-        ok = R32(0x1010531cu) == 0x113ec890u && R32(0x10105994u) == POWER_SM && R32(0x10105970u) == 0xe3a00002u &&
-             R32(0x10105974u) == 0xeaffffd9u;
-        for (unsigned i = 0; i < sizeof sig / sizeof *sig; ++i) ok = ok && !memcmp((const void *)sig[i].at, sig[i].w, sizeof sig[i].w);
+        ok = R32(os_at(0x1010531cu)) == os_at(0x113ec890u) && R32(os_at(0x10105994u)) == POWER_SM && R32(os_at(0x10105970u)) == 0xe3a00002u &&
+             R32(os_at(0x10105974u)) == 0xeaffffd9u;
+        for (unsigned i = 0; i < sizeof sig / sizeof *sig; ++i) ok = ok && OS_SAME(sig[i].at, sig[i].w);
     }
     return ok;
 }
@@ -59,14 +60,14 @@ const char *ospower_state(void) { return !exact() ? "not known here" : holding ?
  * below 3.4 V for a minute the calculator goes off for good ("ship mode"), whatever is said to power it. The
  * processor just stops then, and the 5 V for the earphones would go on draining what is left. This is the
  * number of those seconds so far; TI-OS sets it back to 0 when the voltage is better. */
-#define LOW_SECONDS 0x113ec568u
+#define LOW_SECONDS os_at(0x113ec568u)
 bool ospower_empty(void)
 {
     static int ok = -1;
     if (ok < 0) {
         static const uint32_t head[6] = {0xe92d4010u, 0xe59f4104u, 0xe59f3104u, 0xe5942010u, 0xe24dd008u, 0xe1520003u};
-        ok = !memcmp((const void *)0x10102ef4u, head, sizeof head) && R32(0x10103004u) == LOW_SECONDS && R32(0x10103008u) == 3399u &&
-             R32(0x10102f34u) == 0xe5942000u && R32(0x10102f3cu) == 0xe5840000u && R32(0x10102f5cu) == 0xe353003bu;
+        ok = OS_SAME(0x10102ef4u, head) && R32(os_at(0x10103004u)) == LOW_SECONDS && R32(os_at(0x10103008u)) == 3399u &&
+             R32(os_at(0x10102f34u)) == 0xe5942000u && R32(os_at(0x10102f3cu)) == 0xe5840000u && R32(os_at(0x10102f5cu)) == 0xe353003bu;
     }
     return ok && R32(LOW_SECONDS) >= 35u && R32(LOW_SECONDS) < 3600u;
 }
@@ -75,8 +76,8 @@ bool ospower_empty(void)
  * 0x10102168 is what runs when it is up: a notification to the power task.
  * TI-OS stops this timer while its GUI task is at work, and that is what it sees
  * while nTune's screens are up. */
-#define APD_LENGTH 0x113ea3acu
-#define APD_EXPIRE 0x10102168u
+#define APD_LENGTH os_at(0x113ea3acu)
+#define APD_EXPIRE os_at(0x10102168u)
 static bool apd_exact(void)
 {
     static int ok = -1;
@@ -84,8 +85,8 @@ static bool apd_exact(void)
         static const uint32_t start[5] = {0xe92d4010u, 0xe59f403cu, 0xe5943000u, 0xe3530000u, 0x08bd8010u};
         static const uint32_t expire[8] = {0xe92d4010u, 0xe3a00000u, 0xeb00004cu, 0xe59f000cu,
                                            0xe3a01000u, 0xe1a02001u, 0xe8bd4010u, 0xeaffe5e7u};
-        ok = !memcmp((const void *)0x10101e30u, start, sizeof start) && R32(0x10101e78u) == APD_LENGTH &&
-             !memcmp((const void *)APD_EXPIRE, expire, sizeof expire) && R32(0x10102188u) == 0x00110016u;
+        ok = OS_SAME(0x10101e30u, start) && R32(os_at(0x10101e78u)) == APD_LENGTH &&
+             OS_SAME(0x10102168u, expire) && R32(os_at(0x10102188u)) == 0x00110016u;
     }
     return ok;
 }
