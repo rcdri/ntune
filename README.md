@@ -1,6 +1,4 @@
-# nTune 1.3.11
-
-By [rcdri](https://github.com/rcdri).
+# nTune
 
 A music player for the TI-Nspire CX II (Ndless r2023). It plays through USB-C EarPods
 (or another USB Audio Class 1 or 2 device) in the top port, behind a **passive** USB-C to
