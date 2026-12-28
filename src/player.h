@@ -40,8 +40,7 @@ int player_queue_len(void);
 int player_queue_track(int qi);
 int player_queue_current(void);          /* index of the entry being heard, -1 if none */
 void player_play_list(const int *tracks, int n, int start);
-void player_queue_add(int track);
-void player_queue_add_next(int track);
+bool player_queue_insert(const int *tracks, int n, bool next);     /* after the current one, or at the end. False: no memory */
 void player_queue_remove(int qi);
 void player_queue_move(int qi, int delta);
 void player_queue_clear(void);

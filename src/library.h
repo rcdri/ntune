@@ -7,6 +7,7 @@ typedef struct {
     uint32_t dur_ms, size;
     uint16_t track, disc, year;
     int album_id, artist_id, folder_id;
+    uint32_t odd_artist, odd_album, odd_albumartist;    /* see TagInfo */
 } Track;
 
 typedef struct {
@@ -16,6 +17,7 @@ typedef struct {
     uint32_t dur_ms;
     uint16_t year;
     int artist_id;
+    uint32_t odd_artist;
 } Album;
 
 typedef struct {

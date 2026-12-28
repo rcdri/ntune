@@ -18,3 +18,5 @@ unsigned refusals;                      /* oom.c counts them */
 unsigned native_refusals(void) { return refusals; }
 bool native_starved(unsigned was) { return refusals != was; }
 void native_forgive(unsigned was) { refusals = was; }
+int resident_remove(const char *p) { return -1; }
+int resident_rename(const char *a, const char *b) { return -1; }

@@ -10,6 +10,7 @@ typedef struct {
     char title[96], artist[72], album[72], albumartist[72];
     uint16_t track, disc, year;
     uint32_t dur_ms;
+    uint32_t odd_artist, odd_album, odd_albumartist;    /* of the characters that the font does not have ('?'), 0: none */
 } TagInfo;
 
 bool tags_read(const char *path, TagInfo *t);

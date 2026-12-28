@@ -5,8 +5,8 @@ from common import *
 t = Test(__doc__, mhz=Real(), n=2, song='light'); R = t.R; took = []
 def queue(e, s):
     """the songs in the queue, which of them is the current one, and how far it has got"""
-    n, uid, tr = s.get('qn'), s.get('heard_uid'), s.get('lib'); q = [e.peek(s.get('q') + 8 * i, 2) for i in range(n)]
-    return [e.mem(e.peek(tr + 48 * a), 300).split(b'\0')[0].decode() for a, _ in q], next((i for i, (_, u) in enumerate(q) if u == uid), None), s.get('heard_pos')
+    n, uid, tr = s.get('qn'), s.get('heard_uid'), s.get('lib'); q = [e.peek(s.get('q') + 12 * i, 2) for i in range(n)]
+    return [e.mem(e.peek(tr + 60 * a), 300).split(b'\0')[0].decode() for a, _ in q], next((i for i, (_, u) in enumerate(q) if u == uid), None), s.get('heard_pos')
 with t.emu() as (e, s):
     def computer(what):
         go_home(e); e.cmd('plug none'); e.wait(1500); e.cmd('portoff'); e.wait(300); e.cmd('ls /'); m = Mtp(e)

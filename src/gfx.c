@@ -13,19 +13,17 @@
 uint16_t *fb;
 static int cx0, cy0, cx1 = SW, cy1 = SH;
 
-bool gfx_init(void)
+/* (not from malloc: when nTune has been loaded, and is resident, everything it needs to open must be there) */
+static uint16_t screen[SW * SH] __attribute__((aligned(32)));
+void gfx_init(void)
 {
-    fb = malloc(SW * SH * 2);
-    if (!fb) return false;
-    memset(fb, 0, SW * SH * 2);
+    fb = screen;
     lcd_init(SCR_320x240_565);
-    return true;
 }
 
 void gfx_end(void)
 {
     lcd_init(SCR_TYPE_INVALID);
-    free(fb);
 }
 
 #include "resident.h"

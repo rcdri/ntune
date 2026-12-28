@@ -61,9 +61,18 @@ int text_cmp_folded(const char *a, const char *b)
     }
 }
 
+/* what gets lost in a text: 初音ミク and 東方幻想 are both "????" on the screen, but not the same artist */
+static uint32_t lost;
+static TagInfo *reading;
+static void text_done(const char *dst)
+{
+    if (!reading) return;
+    if (dst == reading->artist) reading->odd_artist = lost;
+    else if (dst == reading->album) reading->odd_album = lost;
+    else if (dst == reading->albumartist) reading->odd_albumartist = lost;
+}
 static void put_cp(char *dst, size_t cap, size_t *k, uint32_t cp)
 {
-    if (*k + 1 >= cap) return;
     if (cp < 0x20) return;
     if (cp == 0x2018 || cp == 0x2019) cp = '\'';
     else if (cp == 0x201C || cp == 0x201D) cp = '"';
@@ -73,13 +82,18 @@ static void put_cp(char *dst, size_t cap, size_t *k, uint32_t cp)
         return;
     } else if (cp >= 0xFF01 && cp <= 0xFF5E) cp -= 0xFEE0;        /* full-width ASCII */
     else if (cp == 0x3000) cp = ' ';
-    if (cp > 0xFF || (cp >= 0x7F && cp < 0xA0)) cp = '?';
+    if (cp > 0xFF || (cp >= 0x7F && cp < 0xA0)) {
+        lost = (lost ^ cp) * 16777619u + 1;     /* also of what there is no room for */
+        cp = '?';
+    }
+    if (*k + 1 >= cap) return;
     dst[(*k)++] = (char)cp;
 }
 
 void utf8_to_latin1(char *dst, size_t cap, const uint8_t *s, size_t n)
 {
     size_t k = 0;
+    lost = 0;
     for (size_t i = 0; i < n && s[i];) {
         uint32_t c = s[i];
         unsigned extra = c < 0x80 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
@@ -91,19 +105,22 @@ void utf8_to_latin1(char *dst, size_t cap, const uint8_t *s, size_t n)
     }
     while (k && dst[k - 1] == ' ') --k;
     dst[k] = 0;
+    text_done(dst);
 }
 
 static void utf16_to_latin1(char *dst, size_t cap, const uint8_t *s, size_t n, bool be)
 {
     size_t k = 0;
+    lost = 0;
     for (size_t i = 0; i + 1 < n; i += 2) {
         uint32_t c = be ? (uint32_t)(s[i] << 8 | s[i + 1]) : (uint32_t)(s[i] | s[i + 1] << 8);
         if (!c) break;
-        if (c >= 0xD800 && c < 0xDC00 && i + 3 < n) { i += 2; c = '?'; }
+        if (c >= 0xD800 && c < 0xDC00 && i + 3 < n) { i += 2; uint32_t l = be ? (uint32_t)(s[i] << 8 | s[i + 1]) : (uint32_t)(s[i] | s[i + 1] << 8); c = 0x10000u + ((c & 0x3FF) << 10) + (l & 0x3FF); }
         put_cp(dst, cap, &k, c);
     }
     while (k && dst[k - 1] == ' ') --k;
     dst[k] = 0;
+    text_done(dst);
 }
 
 static void latin1_copy(char *dst, size_t cap, const uint8_t *s, size_t n)
@@ -413,9 +430,10 @@ static void title_from_path(const char *path, char *dst, size_t cap)
 bool tags_read(const char *path, TagInfo *t)
 {
     memset(t, 0, sizeof *t);
+    reading = t;
     AudioFormat fmt = audio_format_of(path);
     FILE *f = fopen(path, "rb");
-    if (!f) return false;
+    if (!f) { reading = NULL; return false; }
     if (fmt == FMT_MP3) {
         id3_walk(f, tag_frame, t);
         id3v1(f, t);
@@ -423,6 +441,7 @@ bool tags_read(const char *path, TagInfo *t)
     else if (fmt == FMT_WAV) wav_info(f, t);
     else if (fmt == FMT_OGG) ogg_tags(f, t);
     fclose(f);
+    reading = NULL;
     char err[8];
     Decoder *d = dec_open(path, err, sizeof err);
     if (!d) return false;
