@@ -5,6 +5,18 @@ A music player for the TI-Nspire CX II (Ndless r2023). It plays through USB-C Ea
 mini-USB adapter. You don't need an OTG adapter. Earphones or a USB sound card in a USB hub, or in a dock or an
 adapter with a hub inside, work too.
 
+### AB13X adapters
+
+nTune uses the USB audio descriptors to find the playback interface, including
+on rebranded adapters and models that list the microphone first. Connect the
+headphones before pressing Play and start at low volume. nTune clears playback
+mute if the adapter reports it and leaves the microphone alone.
+
+On fixed 48 kHz adapters, nTune resamples other rates automatically, even with
+Match track sample rate on. If an adapter fails, save `ntune/usb_log` after the
+attempt. The PC tests use a [captured AB13X configuration](https://github.com/iodn/android-ir-blaster/issues/73#issuecomment-4286112258)
+and simulated variants. Physical AB13X playback on the calculator remains unverified.
+
 ## Install or update
 
 1. **Restart the calculator** if an older nTune has been opened since the last start: it
