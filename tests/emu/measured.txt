@@ -1,0 +1,3 @@
+What nTune's report says in the emulator at real speed (tests/emu/replay.py compares a calculator's with it):
+MEASURED us: clock=2563 jump=2624 line=1861 read=1983 write=946 words=244 change=2227 io=152 timer=152 sram=61 file0=11779 file1=9765 file2=9735
+CLOCKS: 21020303

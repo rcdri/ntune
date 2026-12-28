@@ -1,0 +1,107 @@
+wait 1500
+lcdreg c10 2
+glide 900 845
+wait 20
+lcdreg c10 2
+glide 940 845
+wait 20
+lcdreg c10 2
+glide 980 845
+wait 20
+lcdreg c10 2
+glide 1020 845
+wait 20
+lcdreg c10 2
+glide 1060 845
+wait 20
+lcdreg c10 2
+glide 1100 845
+wait 20
+lcdreg c10 2
+glide 1140 845
+wait 20
+lcdreg c10 2
+glide 1180 845
+wait 20
+lcdreg c10 2
+glide 1220 845
+wait 20
+lcdreg c10 2
+glide 1170 845
+wait 10
+lcdreg c10 2
+glide 1120 845
+wait 10
+lcdreg c10 2
+glide 1070 845
+wait 10
+lcdreg c10 2
+glide 1020 845
+wait 10
+lcdreg c10 2
+glide 970 845
+wait 10
+lcdreg c10 2
+glide 920 845
+wait 10
+lcdreg c10 2
+glide 870 845
+wait 10
+lcdreg c10 2
+glide 820 845
+wait 10
+lcdreg c10 2
+glide 770 845
+wait 10
+lcdreg c10 2
+glide 720 845
+wait 10
+lcdreg c10 2
+glide 670 845
+wait 10
+lcdreg c10 2
+glide 620 845
+wait 10
+lcdreg c10 2
+glide 570 845
+wait 10
+lcdreg c10 2
+glide 520 845
+wait 10
+lcdreg c10 2
+glide 470 845
+wait 10
+lcdreg c10 2
+glide 420 845
+wait 10
+lcdreg c10 2
+glide 370 845
+wait 10
+lcdreg c10 2
+glide 320 845
+wait 10
+lcdreg c10 2
+glide 270 845
+wait 10
+lcdreg c10 2
+glide 220 845
+wait 10
+lcdreg c10 2
+glide 170 845
+wait 10
+lcdreg c10 2
+glide 120 845
+wait 10
+lcdreg c10 2
+glide 70 845
+wait 10
+lcdreg c10 2
+glide 20 845
+wait 10
+lcdreg c10 2
+glide -30 845
+wait 10
+lcdreg c10 2
+lift
+wait 300
+lcdreg c10 2

@@ -1,0 +1,161 @@
+wait 1520
+lcdreg c10 2
+glide 1164 845
+wait 20
+lcdreg c10 2
+glide 1124 845
+wait 20
+lcdreg c10 2
+glide 1084 845
+wait 20
+lcdreg c10 2
+glide 1044 845
+wait 20
+lcdreg c10 2
+glide 1004 845
+wait 20
+lcdreg c10 2
+glide 964 845
+wait 20
+lcdreg c10 2
+glide 924 845
+wait 20
+lcdreg c10 2
+glide 884 845
+wait 20
+lcdreg c10 2
+glide 844 845
+wait 20
+lcdreg c10 2
+glide 884 850
+wait 10
+lcdreg c10 2
+glide 918 871
+wait 10
+lcdreg c10 2
+glide 940 905
+wait 10
+lcdreg c10 2
+glide 945 945
+wait 10
+lcdreg c10 2
+glide 933 983
+wait 10
+lcdreg c10 2
+glide 906 1013
+wait 10
+lcdreg c10 2
+glide 869 1028
+wait 10
+lcdreg c10 2
+glide 829 1026
+wait 10
+lcdreg c10 2
+glide 793 1008
+wait 10
+lcdreg c10 2
+glide 769 976
+wait 10
+lcdreg c10 2
+glide 760 937
+wait 10
+lcdreg c10 2
+glide 769 898
+wait 10
+lcdreg c10 2
+glide 793 866
+wait 10
+lcdreg c10 2
+glide 828 847
+wait 10
+lcdreg c10 2
+glide 868 845
+wait 10
+lcdreg c10 2
+glide 868 845
+wait 60
+lcdreg c10 2
+glide 813 822
+wait 20
+lcdreg c10 2
+glide 772 778
+wait 20
+lcdreg c10 2
+glide 754 721
+wait 20
+lcdreg c10 2
+glide 762 662
+wait 20
+lcdreg c10 2
+glide 794 611
+wait 20
+lcdreg c10 2
+glide 845 579
+wait 20
+lcdreg c10 2
+glide 904 571
+wait 20
+lcdreg c10 2
+glide 961 589
+wait 20
+lcdreg c10 2
+glide 1005 630
+wait 20
+lcdreg c10 2
+glide 1028 685
+wait 20
+lcdreg c10 2
+glide 1025 745
+wait 20
+lcdreg c10 2
+glide 997 798
+wait 20
+lcdreg c10 2
+glide 949 835
+wait 20
+lcdreg c10 2
+glide 890 848
+wait 20
+lcdreg c10 2
+glide 831 835
+wait 20
+lcdreg c10 2
+glide 783 798
+wait 20
+lcdreg c10 2
+glide 788 812
+wait 10
+lcdreg c10 2
+glide 793 826
+wait 10
+lcdreg c10 2
+glide 798 840
+wait 10
+lcdreg c10 2
+glide 803 854
+wait 10
+lcdreg c10 2
+glide 808 868
+wait 10
+lcdreg c10 2
+glide 813 882
+wait 10
+lcdreg c10 2
+glide 818 896
+wait 10
+lcdreg c10 2
+glide 823 910
+wait 10
+lcdreg c10 2
+glide 828 924
+wait 10
+lcdreg c10 2
+glide 833 938
+wait 10
+lcdreg c10 2
+glide 833 938
+wait 40
+lcdreg c10 2
+lift
+wait 400
+lcdreg c10 2
