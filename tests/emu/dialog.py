@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """nDrive's own dialog (Ctrl+U) while music plays: it keeps TI-OS's event task as long as it is open. The music goes on, the corner opens the
-panel as soon as it is closed, unless the arrow has left the corner by then; the display goes off and on underneath it; nDrive's options can be changed,
+panel over it; the display goes off and on underneath it; nDrive's options can be changed,
 which makes it reconnect a port that nTune has; and nTune's own screens and panel do not let the keys through.
 And a standby from nTune's screens just after a computer has copied something: "Document Received" comes when the calculator wakes. nTune's
 screens come back all the same, over it, and the corner works. (An nDrive from before December 25, 2026 keeps TI-OS's event task with that
 message, so that TI-OS cannot even say that it is awake: then they come back after it.)"""
 from common import *
+import common
 t = Test(__doc__, n=2, song='light'); R = t.R; ms = []; late = []
 if t.start == 'music': sys.exit('there is no nDrive on this calculator')
 with t.emu() as (e, s):
-    root = s.get('root') + 720
-    def nested(): return e.peek(root) >> 8 & 1
+    def nested(): return common.nested(e, s)
     def dialog(yes=True, what='Ctrl+U'):
         """open it, or close it"""
         if yes: e.chord('ctrl', 'u')
@@ -25,8 +25,8 @@ with t.emu() as (e, s):
         t.ok(m.upload(m.ls(m.ls()['documents'][0])['Music'][0], f'late{n}.ogg', os.urandom(30000)) == 0x2001, 'a file cannot be copied'); e.cmd('msc unplug', 'msc off', 'unplug', 'plug none'); w = 100 * R.randint(1, 7); e.wait(w)
         e.switch_off(); e.wait(3000); t.ok(e.asleep(), f'{w} ms after the copy: Ctrl+On does not send it to sleep', True); e.wait(R.choice([5, 3600]) * 1000); e.key('on'); e.wait(2600); told = nested() and received(e.image()) and not s.byte('ui_active')
         if told:
-            t.ok(not s.byte('os_asleep'), f'{w} ms after the copy: awake again, and nTune believes that it is asleep'); to_corner(e); e.finger([(0, 1000, 600), (120, 600, 950), (2300, 600, 950)]); e.wait(100)
-            t.ok(s.byte('corner_fired'), f'{w} ms after the copy: awake again, and the time in the corner does not count', True); e.key('enter')
+            t.ok(not s.byte('os_asleep'), f'{w} ms after the copy: awake again, and nTune believes that it is asleep'); to_corner(e); e.finger([(0, 1000, 600), (120, 600, 950), (2300, 600, 950)]); e.wait(600)
+            t.ok(s.byte('hud'), f'{w} ms after the copy: awake again, and the corner does not work', True); e.key('esc'); e.wait(700); e.key('enter')
         t0 = e.now()
         most = 2000 if t.start in ('nd', 'ntnd') else 6000     # (the file browser is open underneath: TI-OS reads its folders again, seconds on a full calculator)
         while not s.byte('ui_active') and e.now() - t0 < 2 * most: e.wait(10)
@@ -43,10 +43,9 @@ with t.emu() as (e, s):
     leave(e, s); e.wait(500)
     for n in range(t.n):
         go_home(e); e.wait(300); to_corner(e); dialog(); playing('dialog open'); e.finger([(0, 1000, 600), (120, 600, 950), (2300, 600, 950)]); e.wait(200)
-        t.ok(s.byte('corner_fired') and not s.byte('hud'), 'the time in the corner did not count'); e.key('enter'); t0 = e.now()
+        t0 = e.now()
         while not s.byte('hud') and e.now() - t0 < 3000: e.wait(10)
-        ms.append(e.now() - t0); t.ok(s.byte('hud') and ms[-1] < 1000, f'the dialog is closed, and the panel comes {ms[-1]:.0f} ms later', True); e.key('esc'); e.wait(700)
-        to_corner(e); dialog(); e.finger([(0, 1000, 600), (120, 600, 950), (2300, 600, 950)]); e.move_to(R.randint(120, 300), R.randint(90, 230)); dialog(False, 'Enter'); e.wait(1500); t.ok(not s.byte('hud'), 'the arrow has left the corner, and the panel came')
+        ms.append(e.now() - t0); t.ok(s.byte('hud') and nested() and ms[-1] < 1000, 'no panel over the dialog', True); e.key('esc'); e.wait(700); dialog(False, 'after the panel'); e.wait(300)
         dialog(); e.switch_off(); e.wait(3000); off = not e.display_on(); e.key('on'); e.wait(2000); t.ok(e.display_on(), 'On does not wake it', True); playing('the display off and on')
         if nested(): dialog(False, 'after On')
         go_home(e); to_corner(e); how, what = rest(e, s); t.ok(how == 'ok', f'the display {"was off" if off else "stayed on"} under the dialog: {how}, {what}', True); e.key('esc'); e.wait(700)
@@ -61,4 +60,4 @@ with t.emu() as (e, s):
         go_home(e); t.ok(open_ntune(e, s=s) and s.byte('ui_active'), 'nTune does not open', True); e.wait(800); e.chord('ctrl', 'u'); e.wait(500); t.ok(s.byte('ui_active'), "nTune's screens have gone"); leave(e, s); e.wait(500)
         if nested(): dialog(False, 'after nTune')
     bad, k = e.heap(); t.ok(not bad, bad); playing('at the end')
-t.done(f'the panel came {min(ms):.0f} to {max(ms):.0f} ms after the dialog had closed; {sum(late)} of {len(late)} times nDrive had something to say after the standby')
+t.done(f'the panel came over the dialog; {sum(late)} of {len(late)} times nDrive had something to say after the standby')

@@ -14,7 +14,7 @@
 #include "ui.h"
 #include "player.h"
 #include "library.h"
-#include "resident.h"
+#include "layer.h"
 #include "bg.h"
 #include "ownptr.h"
 #include "usb_audio.h"
@@ -27,12 +27,6 @@
 #define CACHE_PATH DIR_CFG "/library.tns"
 
 extern bool g_rescan_request;
-
-/* nl_no_scr_redraw(), which the SDK declares no function for */
-static void no_screen_restore(void)
-{
-    __asm__ volatile("swi %0" :: "i"(e_nl_no_scr_redraw) : "r0", "r1", "r2", "r3", "r12", "lr", "memory", "cc");
-}
 
 static void load_settings(void)
 {
@@ -90,7 +84,7 @@ static uint64_t free_then;
 static uint64_t free_now(void)
 {
     uint64_t total, avail;
-    return resident_free_space(&total, &avail) ? avail : 0;
+    return layer_storage(&total, &avail) ? avail : 0;
 }
 
 /* started by Ndless: nothing on the screen, except while the tags of new songs are read */
@@ -174,14 +168,13 @@ void app_refresh(void)
 }
 
 /* An OS nTune cannot stay resident in: run here until the user leaves. */
-static int run_standalone(const char *why)
+static int run_standalone(void)
 {
-    char m[120];
+    hw_init();
+    gfx_init();
     set_up();
     ui_standalone();
-    /* "CX OS ... required": too long for the line it gets */
-    snprintf(m, sizeof m, "No background playback: %s", !why || strstr(why, "required") ? "unknown OS version" : why);
-    ui_toast(m);
+    ui_toast("No background playback: unknown OS version");
     while (ui_frame()) {
         if (g_rescan_request) {
             g_rescan_request = false;
@@ -198,48 +191,28 @@ static int run_standalone(const char *why)
     return 0;
 }
 
+/* nTune stays: from here on nLayer calls it */
+static void begin(void)
+{
+    hw_init();
+    gfx_init();
+    set_up();
+    player_log_setup();
+    lcd_init(SCR_TYPE_INVALID);
+    if (nl_isstartup()) return;
+    char m[96];
+    snprintf(m, sizeof m, "%d tracks \xb7 Tab screens \xb7 doc settings \xb7 ?! help", lib.ntracks);
+    ui_toast(m);
+}
+
 int main(int argc, char **argv)
 {
     if (!is_cx2) {
         show_msgbox("nTune", "nTune needs a TI-Nspire CX II (USB audio host on the top port).");
         return 0;
     }
-    const char *why = NULL;
-    BgStart bg = bg_start(&why);
     /* While Ndless starts the programs in its startup folder, no box and no screen: TI-OS's events would run in the middle of Ndless's
-     * installer, which then goes on in memory that is no longer its own. (It also starts all of them twice now and then.) */
-    if (nl_isstartup() && bg != BG_INSTALLED) {
-        if (bg == BG_ALREADY_RUNNING) bg_this_file(argc > 0 ? argv[0] : NULL);
-        return 0;
-    }
-    if (bg == BG_OLD_BUILD) {
-        show_msgbox("nTune", "This is a different version of nTune from the one that is already running in the background. "
-                             "Restart the calculator, then open nTune again to use it.");
-        return 0;
-    }
-    /* Ndless would put a copy of the display back when this program returns; on the
-       CX II that copy is scrambled, and nTune's screens come up at once anyway */
-    if (bg != BG_UNAVAILABLE) no_screen_restore();
-    if (bg == BG_INSTALLED || bg == BG_ALREADY_RUNNING) bg_this_file(argc > 0 ? argv[0] : NULL);
-    if (bg == BG_ALREADY_RUNNING) {
-        bg_open_ui();
-        return 0;
-    }
-    hw_init();
-    gfx_init();
-    if (bg == BG_UNAVAILABLE) return run_standalone(why);
-
-    set_up();
-    player_log_setup();
-    lcd_init(SCR_TYPE_INVALID);
-    bg_ready();
-    if (!nl_isstartup()) {
-        char m[96];
-        snprintf(m, sizeof m, "%d tracks \xb7 Tab screens \xb7 doc settings \xb7 ?! help", lib.ntracks);
-        ui_toast(m);
-        bg_open_ui();
-    }
-    /* Not exit(): that would take the C library's state apart, and everything from
-       here on, in TI-OS's callbacks and nTune's own task, still uses it. */
-    _exit(0);
+     * installer, which then goes on in memory that is no longer its own. */
+    if (!layer_supported()) return nl_isstartup() ? 0 : run_standalone();
+    return bg_main(argc > 0 ? argv[0] : NULL, begin);
 }

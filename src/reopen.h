@@ -11,6 +11,8 @@ typedef struct { char name[60]; uint32_t size, changed; } OwnFile;
 
 /* PATH (as main() got it) is a copy of this very build: noted in L, in place of the oldest if it is full. */
 void reopen_know(OwnFile l[OWN_FILES], const char *path);
+/* This very build has just been loaded once more: from the file that was opened last. */
+void reopen_learn(OwnFile l[OWN_FILES]);
 /* From now on opening one of the files in L calls opened() instead, and other() comes before any other program. False: another OS or
  * Ndless, or Ndless's hook is not there yet; nothing was changed. To be called again and again: Ndless's installer may run twice,
  * and then its hook is in front again. */

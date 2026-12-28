@@ -1,44 +1,41 @@
-/* nTune as an Ndless resident (hook framework from nKits/nDrive, GPL v3):
- *  - nTune's own task decodes, feeds the USB queue and watches the hot corner;
- *  - the OS display timer (~10 Hz) draws the 1 px progress line and the corner's
- *    ring over whatever TI-OS shows;
- *  - the OS event thread opens nTune's screens and the transport panel. */
+/* nTune beside TI-OS, as a program of nLayer's:
+ *  - nTune's own task (ostask.c) decodes, feeds the USB queue and watches the hot corner;
+ *  - nLayer's task for it draws the 1 px progress line and the corner's ring over whatever TI-OS shows;
+ *  - TI-OS's GUI task opens nTune's screens and the transport panel. */
 #include <os.h>
 #include <libndls.h>
 #include "bg.h"
-#include "resident.h"
-#include "native.h"
+#include "layer.h"
 #include "player.h"
 #include "ui.h"
 #include "hw.h"
 #include "osmap.h"
 #include "ostask.h"
 #include "reopen.h"
-#include "build_id.h"
 #include "usb_audio.h"
 #include <stdint.h>
 #include <string.h>
 
-#define NTUNE_ID 0x6e54756eu      /* "nTun" */
-#define NDRIVE_ID 0x4e445256u     /* "NDRV" */
-
-typedef struct {
-    uint32_t magic;
-    volatile bool ready;            /* the library and the player are set up */
-    volatile bool open_ui;
-    OwnFile file[OWN_FILES];        /* where this build lies on the calculator, as far as it is known */
-} Shared;
-static Shared shared;
+static volatile bool ready;             /* the library and the player are set up */
+static volatile bool open_ui;
+static OwnFile files[OWN_FILES];        /* where this build lies on the calculator, as far as it is known */
 bool g_os_live;
 
-static bool tick(void *st)
+static volatile bool called;
+static void in_gui(void *);
+void bg_wake(void)
 {
-    Shared *s = st;
-    if (!s->ready) return false;
+    if (!called && layer_call(in_gui, NULL)) called = true;
+    else layer_wake();
+}
+
+static void tick(void)
+{
+    if (!ready) return;
     player_tick();
     if (!ostask_available() || ui_corner_overdue()) ui_corner_watch();
-    if (!ui_active) ui_paint_overlay(resident_framebuffer());
-    return s->open_ui || player_wants_events() || ui_corner_pending();
+    ui_paint_overlay();
+    if (open_ui || player_wants_events() || ui_corner_pending()) bg_wake();
 }
 
 /* nTune's screens closed for TI-OS's standby: back up when it wakes. */
@@ -77,45 +74,61 @@ static void go_in_front(void)
     static uint32_t next;
     if ((int32_t)(hw_ms() - next) < 0) return;
     next = hw_ms() + 500;
-    reopen_install(shared.file, bg_open_ui, player_make_way);
+    reopen_install(files, bg_open_ui, player_make_way);
 }
 
-static void event(void *st, struct s_ns_event *e)
+static bool again;
+static bool serve(void)                 /* true: nTune had the screen */
 {
-    static bool again;
-    Shared *s = st;
-    static int nd;
-    if (!nd && (nd = resident_hand_over(NDRIVE_ID)) > 0) ua_note("nDrive came after nTune: it reads TI-OS's events from now on");
-    go_in_front();
-    if (ui_active || !s->ready) return;
-    ui_os_standby(e);
-    if (woken()) {                      /* TI-OS has its turn with this one, then nTune's screens come */
-        again = s->open_ui = true;
-        resident_wake();
-        return;
-    }
-    if ((e->type & 0xFFu) == 2) ui_corner_press((int)e->cursor_x, (int)e->cursor_y);
-    if (ui_for_link(e)) {               /* the same: a computer waits for TI-OS's answer */
-        if (back_at) back_at = (hw_ms() + 3000) | 1u;
-        resident_wake();
-        return;
-    }
-    if (back_at && ((e->type & 0xFFu) == 2 || (e->type & 0xFFu) == 8)) back_at = 0;         /* the user is at something else now */
     if (back_at && (int32_t)(hw_ms() - back_at) >= 0) {
         back_at = 0;
-        again = s->open_ui = true;
+        again = open_ui = true;
     }
     bool ours = false;
-    if (s->open_ui && !ui_dark()) {
-        s->open_ui = false;
+    if (open_ui && !ui_dark()) {
+        open_ui = false;
         open_screens(again);
         again = false;
         ours = true;
     } else ours = ui_os_pointer_poll();
     player_service();
-    /* a key or a press that came along with it is from before: not for the app now */
+    return ours;
+}
+
+static void in_gui(void *unused)
+{
+    called = false;
+    go_in_front();
+    if (ui_active || !ready) return;
+    if (woken()) {                      /* TI-OS has its turn first, then nTune's screens come */
+        again = open_ui = true;
+        bg_wake();
+        return;
+    }
+    serve();
+}
+
+static bool event(struct s_ns_event *e)
+{
+    go_in_front();
+    if (ui_active || !ready) return false;
+    ui_os_standby(e);
+    if (woken()) {
+        again = open_ui = true;
+        bg_wake();
+        return false;
+    }
     unsigned type = e->type & 0xFFu;
-    if (ours && (type == 1 || type == 2 || type == 4 || type == 8 || type == 0x10)) e->type = 0;
+    if (type == 2) ui_corner_press((int)e->cursor_x, (int)e->cursor_y);
+    if (ui_for_link(e)) {               /* the same: a computer waits for TI-OS's answer */
+        if (back_at) back_at = (hw_ms() + 3000) | 1u;
+        bg_wake();
+        return false;
+    }
+    if (back_at && (type == 2 || type == 8)) back_at = 0;         /* the user is at something else now */
+    if (layer_taken()) return false;    /* another program's screen: later, then */
+    /* a key or a press that came along with it is from before: not for the app now */
+    return serve() && (type == 1 || type == 2 || type == 4 || type == 8 || type == 0x10);
 }
 
 /* ---- keep TI-OS from switching the charger on while we power the port ----
@@ -159,38 +172,46 @@ static void charger_guard_install(void)
     g_charger_guard = "installed";
 }
 
-static Shared *resident_copy;             /* this copy's, or the one already resident */
-
 /* From nTune's own task, every 10 ms */
 static void watch(void)
 {
     ui_corner_watch();
-    /* One call for its screens is not enough either (see there): TI-OS may just be in the hook, and it throws calls away when it goes to sleep. */
-    if (resident_copy->open_ui && !ui_active && !ui_dark()) resident_wake();
+    /* TI-OS throws calls away when it goes to sleep */
+    if (open_ui && !ui_active && !ui_dark()) bg_wake();
 }
 
-BgStart bg_start(const char **error)
+static const char *own_path;
+static void (*set_up)(void);
+static void start(void)
 {
-    bool fresh = false;
-    shared.magic = NTUNE_ID;
-    resident_copy = resident_install(NTUNE_ID, NTUNE_BUILD_ID, &shared, sizeof shared, tick, event, &fresh, error);
-    if (!resident_copy) return *error && strstr(*error, "update this program") ? BG_OLD_BUILD : BG_UNAVAILABLE;
-    if (!fresh) return BG_ALREADY_RUNNING;
     g_os_live = true;
-    native_start();
     charger_guard_install();
     player_set_idle_hook(watch);
     player_start_task();
     go_in_front();
-    return BG_INSTALLED;
+    reopen_know(files, own_path);
+    set_up();
+    ready = true;
 }
 
-void bg_ready(void) { shared.ready = true; }
-void bg_this_file(const char *path) { if (resident_copy) reopen_know(resident_copy->file, path); }
+/* The user has opened ntune.tns, for the first time or again. Then it has been loaded: a copy that is not known yet */
+static void opened(void)
+{
+    reopen_learn(files);
+    bg_open_ui();
+}
+
+int bg_main(const char *file, void (*fn)(void))
+{
+    static const LayerApp app = {.id = LAYER_ID('n', 'T', 'u', 'n'), .name = "nTune", .version = NTUNE_VERSION, .start = start, .open = opened, .event = event,
+                                 .tick = tick, .stays = true};
+    own_path = file;
+    set_up = fn;
+    return layer_main(&app);
+}
 
 void bg_open_ui(void)
 {
-    if (!resident_copy) return;
-    resident_copy->open_ui = true;
-    resident_wake();
+    open_ui = true;
+    bg_wake();
 }

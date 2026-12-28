@@ -39,7 +39,7 @@ with t.emu() as (e, s):
         if e.notes: break
     if m and not e.notes:                                        # the display comes back with "Document Received" on it: with an nDrive from before December 25 nTune does not hear that from TI-OS
         go_home(e); e.wait(300); t.ok(m.upload(mus, 'box.ogg.tns', R.randbytes(300000)) == 0x2001, 'a copy before the box'); m.begin_download(m.ls(mus)['box.ogg.tns'][0]); e.switch_off(); e.wait(2500); e.key('on'); e.wait(1500)
-        t.ok(e.display_on() and (received(e.image()) or s.get('root') and e.peek(s.get('root') + 720) >> 8 & 1), "nDrive's message is not there: this proves nothing", True); e.key('esc'); e.wait(700); to_corner(e); how, what = rest(e, s); t.ok(how == 'ok' or what == 'the panel is open', f"after nDrive's message: {how}, {what}", True)       # (it may come while the arrow is still being pushed there)
+        t.ok(e.display_on() and (received(e.image()) or nested(e, s)), "nDrive's message is not there: this proves nothing", True); e.key('esc'); e.wait(700); to_corner(e); how, what = rest(e, s); t.ok(how == 'ok' or what == 'the panel is open', f"after nDrive's message: {how}, {what}", True)       # (it may come while the arrow is still being pushed there)
         e.key('esc'); e.wait(600); t.ok(m.end()[0] == 0x2001, 'the copy with the display off')
     if m: e.cmd('msc unplug', 'msc off')
     e.cmd('unplug'); e.wait(2000); e.key('esc'); e.wait(500); bad, n = e.heap(); t.ok(not bad, bad); h = e.hits({'get_event': 0x102ffea8, 'task_sleep': 0x104299ac}, 3000); t.ok(h['get_event'] and h['task_sleep'] >= 50, f'somebody has stopped: {h}'); leave(e, s)

@@ -63,7 +63,7 @@ unsigned ua_guard_blocks(void);
 /* ------------------------------------------------------------------ log */
 static char logbuf[24576];
 static volatile size_t loglen;
-/* from the GUI side, nTune's task and the display timer: a line is put together
+/* from the GUI side, and nTune's tasks: a line is put together
  * on the caller's stack and added in one go */
 static void lg(const char *fmt, ...)
 {
@@ -850,7 +850,7 @@ static unsigned guard_blocks;
 void ua_guard_blocked(void) { ++guard_blocks; }
 unsigned ua_guard_blocks(void) { return guard_blocks; }
 
-/* from the OS display timer, ~10 times a second */
+/* from nTune's second task, ~12 times a second */
 void ua_os_guard_tick(void)
 {
     if (!guard_active || S.kind != UA_USB) return;

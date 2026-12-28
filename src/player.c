@@ -5,14 +5,14 @@
 #include "hw.h"
 #include "bg.h"
 #include "ostask.h"
-#include "native.h"
+#include "heap.h"
 #include "ospower.h"
-#include "resident.h"
 #include "osptr.h"
 #include "keep.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <math.h>
 
 #define USB_LOG "/documents/ntune/usb_log.txt.tns"
@@ -390,7 +390,7 @@ static bool next_song(uint32_t uid, uint32_t at)
     int ni = auto_next(uid);
     if (ni < 0) { dec_close(dec); dec = NULL; return false; }
     bool starved;
-    unsigned room = native_heap_free();
+    unsigned room = heap_free();
     top_up();
     give_way();
     /* little memory: not two songs at a time. TI-OS falls over when its apps do not find their few hundred KB */
@@ -553,7 +553,7 @@ static unsigned pump_fill(void *ctx, int16_t *lr, unsigned frames, UaTag *tag)
 }
 
 /* Queue audio for the device. One caller at a time: nTune's task (or, without
- * one, the GUI side), and the display timer when that task is stuck waiting for
+ * one, the GUI side), and the second task when that one is stuck waiting for
  * the storage (player_tick), which can interrupt it but not a pump. */
 static volatile bool pumping;
 static volatile uint32_t pump_ms;
@@ -653,7 +653,7 @@ static bool stream_lock(void)
     hw_barrier();
     take_back();
     uint32_t t0 = hw_ms();
-    while (task_alive && task_busy) {           /* until then the display timer keeps the queue filled */
+    while (task_alive && task_busy) {           /* until then the second task keeps the queue filled */
         if (hw_ms() - t0 > 10000) { --hold; toast("Busy reading the file, try again"); return false; }
         if (!hw_irqs_are_off()) ostask_sleep(1);
     }
@@ -733,7 +733,7 @@ bool player_breathe(void)
         if (ua_drained()) return true;
         if (buffered_ms() < 4700) decode_service(1024);
         pump();
-        /* raised again by the display timer: TI-OS needs the processor for itself. Music first, then. */
+        /* raised again by the second task: TI-OS needs the processor for itself. Music first, then. */
         while (!gave_way && !unwatched) {
             uint32_t t = hw_ms(), before;
             do {
@@ -805,7 +805,7 @@ static void audio_task(void)
             looked = hw_ms();
             wake = wake || ospower_empty();
         }
-        if (wake) resident_wake();
+        if (wake) bg_wake();
         if (idle_hook) idle_hook();
         ostask_sleep(1);
     }
@@ -813,12 +813,14 @@ static void audio_task(void)
 
 /* A second, small task far above the first (and TI-OS's GUI and storage, but below its touchpad). It only passes on what has been
  * decoded, when the first has not come round to that for a while: it is waiting for the storage, or something above it keeps the
- * processor. TI-OS's display timer (player_tick) can do the same, but not while the display is off, and it holds up the pointer. */
+ * processor. */
 static void feeder(void)
 {
     for (;;) {
+        static unsigned round;
         ostask_sleep(4);
         if (hw_irqs_are_off()) continue;
+        if (++round % 2) ua_os_guard_tick();
         if (gave_way && state == PS_PLAYING && buffered_ms() < 2500) take_back();
         if (pumping || locked || !may_pump() || hw_ms() - pump_ms <= 60) continue;
         ua_on_timer(true);
@@ -836,7 +838,7 @@ void player_start_task(void)
     if (task_alive) ostask_start_feeder(feeder);
 }
 
-/* The display timer, ~10 times a second, over every task */
+/* nLayer's task for nTune, ~10 times a second */
 void player_tick(void)
 {
     if (hw_irqs_are_off()) return;

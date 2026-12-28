@@ -4,7 +4,7 @@
 #include "decoder.h"
 #include "hw.h"
 #include "mem.h"
-#include "native.h"
+#include "heap.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,7 +43,7 @@ static FileEnt *files;
 static int nfiles, capfiles;
 static bool too_little;         /* memory. (With a folder or a file open the scan cannot just end) */
 static unsigned refused;
-static void failed(void) { if (native_starved(refused)) too_little = true; }     /* something of TI-OS's: for want of memory? */
+static void failed(void) { if (heap_starved(refused)) too_little = true; }     /* something of TI-OS's: for want of memory? */
 
 static void add_file(const char *path, uint32_t size)
 {
@@ -402,7 +402,7 @@ typedef struct { const char *root, *cache_path; bool full, recall; uint64_t *fre
 static void look(void *x)
 {
     Scan *s = x;
-    refused = native_refusals();
+    refused = heap_refusals();
     if (!s->full) cache_load(s->cache_path);
     if (!s->recall) walk(s->root, 0, s->cb);
     else {

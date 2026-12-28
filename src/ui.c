@@ -11,17 +11,16 @@
 #include "ownptr.h"
 #include "corner.h"
 #include "trace.h"
-#include "native.h"
+#include "heap.h"
 #include "ostask.h"
-#include "resident.h"
+#include "layer.h"
+#include "bg.h"
 #include <os.h>
 #include <libndls.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define NTUNE_VERSION "1.3.13"
-#include "build_id.h"
 
 UiConfig ucfg = {0, true, 2000, 0};
 
@@ -163,13 +162,9 @@ static int key_of(unsigned code, unsigned ch)
     return -1;
 }
 
-/* Everything in TI-OS's queue that is not a key or the pad belongs to TI-OS (a
- * computer was connected, a document arrived, the calculator is about to go to
- * sleep): it gets those back when nTune's screen closes. Its two metronomes (a
- * battery check every second, the cursor's blinking) are not kept. */
-#define NKEPT 48
-static struct s_ns_event kept[NKEPT];
-static int nkept;
+/* Everything in TI-OS's queue that is not a key or the pad belongs to TI-OS (a computer was connected, a document arrived, the
+ * calculator is about to go to sleep): nLayer gives those back when nTune's screen has closed. Its two metronomes (a battery check
+ * every second, the cursor's blinking) are not kept. */
 static bool off_key;                 /* Ctrl+On: TI-OS gets it when nTune's screen has closed */
 
 /* For one of those a computer waits: when TI's own link is asked for a file, it has the event task save the
@@ -185,42 +180,43 @@ bool ui_for_link(const struct s_ns_event *e)
 bool ui_made_way(void) { return made_way; }
 
 static void nudge_pointer(void);
-static void os_event(const struct s_ns_event *e)
+/* False: TI-OS is to have it back */
+static bool os_event(struct s_ns_event *e)
 {
     unsigned key = e->key & 0xFFFFu;
     ui_os_standby(e);
     switch (e->type & 0xFFu) {
-    case 1: return;                                     /* moved */
-    case 4: oe.down = false; return;
+    case 1: return true;                                     /* moved */
+    case 4: oe.down = false; return true;
     case 2:                                             /* the pad pressed (or tapped) at the pointer */
         oe.down = true;
         in_push(IN_CLICK, 0, false, (int)e->cursor_x, (int)e->cursor_y);
-        return;
+        return true;
     case 8: case 0x10: {
         bool down = (e->type & 0xFFu) == 8;
         if (key == 0xF0) {
-            if (down && nkept < NKEPT) { kept[nkept++] = *e; off_key = true; }
-            return;
+            if (down) off_key = true;
+            return !down;
         }
         if (key == 0x01 || key == 0xFB) {                                      /* the middle of the pad, with no pointer showing */
             oe.down = down;
             if (down) in_push(IN_MIDDLE, 0, false, 0, 0);
-            return;
+            return true;
         }
         int k = key_of(key & 0xFFu, e->ascii & 0xFFu);
-        if (k < 0 || (k == K_HOME && hw_ms() - opened_at < 800)) return;       /* On: it may just have woken TI-OS up */
+        if (k < 0 || (k == K_HOME && hw_ms() - opened_at < 800)) return true;       /* On: it may just have woken TI-OS up */
         if (k <= K_RIGHT) oe.down = down;
         if (!down) {
             ev_up_at[k] = e->timestamp;
             in_push(IN_UP, k, false, 0, 0);
-            return;
+            return true;
         }
         /* TI-OS repeats a held edge of the pad as an "up" and a "down" of the same
            moment: it is still the same press */
         if (k <= K_RIGHT && e->timestamp - ev_up_at[k] <= 1) {
             InEvent *last = &inq[(in_wr - 1) % NINQ];
             if (in_wr != in_rd && last->what == IN_UP && last->k == k) --in_wr;
-            return;
+            return true;
         }
         /* An edge of the pad is an arrow key to TI-OS, which also hides its
            pointer. But when that finger has just moved the pointer somewhere, it is
@@ -231,24 +227,20 @@ static void os_event(const struct s_ns_event *e)
             in_push(IN_CLICK, 0, false, pcx, pcy);
             nudge_pointer();
         } else in_push(IN_DOWN, k, e->ascii == '|', 0, 0);
-        return;
+        return true;
     }
     case 0x20: {
         unsigned cmd = (e->unknown & 0xFFFFu);
-        if (cmd == 0x1B71u || cmd == 0x1B72u) return;
-        if (ui_for_link(e)) {
-            link_waits = true;
-            if (nkept == NKEPT) memmove(kept, kept + 1, sizeof *kept * (size_t)--nkept);
-        }
-        if (nkept < NKEPT) kept[nkept++] = *e;
-        return;
+        if (cmd == 0x1B71u || cmd == 0x1B72u) return true;
+        if (ui_for_link(e)) link_waits = true;
+        return false;
     }
-    default: return;
+    default: return true;
     }
 }
 static void os_events(void)
 {
-    resident_drain(os_event);
+    layer_pump();
     osptr_not_busy();
 }
 
@@ -281,15 +273,21 @@ static void poll_os_pointer(void)
 
 static bool on_down(void) { return !(R32(0x90140810u) & 0x100u); }
 
+/* on the CX II's keypad; the arrows are the pad's */
+static bool key_down(const t_key *k)
+{
+    if (k->tpad_arrow != TPAD_ARROW_NONE || k->tpad_row < 0x10 || k->tpad_row > 0x1E) return false;
+    return (*(volatile uint16_t *)(uintptr_t)(0x900E0000u + (unsigned)k->tpad_row) & (unsigned)k->tpad_col) != 0;
+}
 /* is it still down? (never the pad itself: that is TI-OS's) */
-static bool held(int k) { return k == K_HOME ? on_down() : resident_key_down(&keymap[k]); }
+static bool held(int k) { return k == K_HOME ? on_down() : key_down(&keymap[k]); }
 
 /* over TI-OS: presses from its events; how long a key stays down, from the keys */
 static void poll_os(void)
 {
     static uint32_t drained;
     ++in_round;
-    if (resident_pending_events() || now - drained >= 40) {     /* often enough for nDrive to serve a computer meanwhile */
+    if (layer_waiting(NULL) || now - drained >= 40) {     /* other programs' events come along, too */
         drained = now;
         os_events();
     }
@@ -882,7 +880,7 @@ static void settings_change(int i, int dir)
         pointer_describe(ptr, sizeof ptr);
         uint32_t standby = ospower_standby_ms();
         if (standby) snprintf(power, sizeof power, "Standby: %s, after %u min\nFree memory: %u KB\n", ospower_state(),
-                              (unsigned)(standby / 60000), (unsigned)(native_heap_free() / 1024));
+                              (unsigned)(standby / 60000), (unsigned)(heap_free() / 1024));
         else snprintf(power, sizeof power, "Standby: %s\n", ospower_state());
         snprintf(head, sizeof head,
                  "S saves all this, how fast this calculator is and\nwhat the pointer did lately as ntune/report.txt\n\n"
@@ -1396,7 +1394,7 @@ static void draw_footer(void)
         if (sv->sel >= 0 && sv->sel < NSET) {
             if (sv->sel == S_ABOUT) {
                 char b[96];
-                snprintf(b, sizeof b, "%s  \xb7  build %.8s", set_desc[S_ABOUT], NTUNE_BUILD_ID);
+                snprintf(b, sizeof b, "%s", set_desc[S_ABOUT]);
                 draw_text(&font_xs, 10, FOOTER_Y + 6, b, C_TXT2, SW - 20);
             } else draw_text(&font_xs, 10, FOOTER_Y + 6, set_desc[sv->sel], C_TXT2, SW - 20);
         }
@@ -1932,7 +1930,7 @@ void ui_standalone(void)
 /* Drawing the whole screen takes 10 to 20 ms, so it is only done when something
  * can have changed: at 30 frames a second while anything is going on, at once
  * when the position moves on, and four times a second in any case. */
-static void note_activity(void)
+__attribute__((noinline)) static void note_activity(void)          /* (tests/emu counts frames by it) */
 {
     static uint32_t moved;
     bool any = last_move != moved || corner.resting;
@@ -2068,89 +2066,47 @@ void ui_scan_progress(int files, int at, int fresh, const char *current)
 /* ===================================================================== */
 bool ui_active;                     /* one of nTune's own pictures is up: no overlay painting */
 
-/* What nTune paints over TI-OS's picture, with the pixels underneath. TI-OS may
- * have drawn there since the last time: a pixel that is not the one nTune left
- * is TI-OS's, and is what goes underneath from then on.
- *
- * A DMA takes that picture to the display, at any moment, and it reads the memory, not the processor's cache. TI-OS never cleans
- * the cache for it. It gets away with that because it only writes there, and what is not in the cache when it is written goes
- * straight to the memory. But whoever reads the picture brings it into the cache, and what is written then, by nTune or by TI-OS, stays there
- * for a while: 16 pixels at a time are old on the display. So nothing of the picture is left in the cache here, and it never
- * holds anything half done: the new one is drawn on the stage, and only pixels that are different are written. */
-typedef struct { int x, y, w, h; bool on; uint16_t *under, *mine; } Patch;
-static uint16_t row_px[2][SW], ring_px[2][24 * 24], stage[24 * SW];
-static Patch row_patch = {0, 0, SW, 1, false, row_px[0], row_px[1]};
-static Patch ring_patch = {RING_C - 12, RING_C - 12, 24, 24, false, ring_px[0], ring_px[1]};
-
-static void patch_lift(Patch *p, uint16_t *img)     /* put back what is underneath, in a copy */
+/* ---- over whatever TI-OS shows: a line of progress at the top, and the corner's ring. nLayer puts back what is underneath,
+ * and draws them again when TI-OS has painted over them. */
+extern uint16_t *layer_target;                      /* what a patch is drawn on: a picture as wide as the screen */
+static int over_ring;
+static void draw_over(const LayerPatch *p, void (*what)(void))
 {
-    if (!p->on) return;
-    for (int y = 0, i = 0; y < p->h; ++y) {
-        uint16_t *r = img + (p->y + y) * SW + p->x;
-        for (int x = 0; x < p->w; ++x, ++i) if (r[x] == p->mine[i]) r[x] = p->under[i];
-    }
-}
-static void patch_begin(Patch *p, const uint16_t *os)   /* what follows is drawn on the stage, over TI-OS's pixels */
-{
-    for (int y = 0, i = 0; y < p->h; ++y) {
-        const uint16_t *r = os + (p->y + y) * SW + p->x;
-        uint16_t *s = stage + y * SW + p->x;
-        for (int x = 0; x < p->w; ++x, ++i) {
-            uint16_t c = r[x];
-            if (!p->on || c != p->mine[i]) p->under[i] = c;
-            s[x] = p->under[i];
-        }
-    }
-    fb = (uint16_t *)((uintptr_t)stage - (uintptr_t)(p->y * SW) * sizeof *stage);
+    uint16_t *was = fb;                             /* (the canvas: nobody draws on that while there are patches) */
+    fb = layer_target;
     gfx_clip(p->x, p->y, p->w, p->h);
-}
-static void patch_end(Patch *p, uint16_t *os, bool on)  /* and from there into the picture */
-{
-    for (int y = 0, i = 0; y < p->h; ++y) {
-        uint16_t *r = os + (p->y + y) * SW + p->x;
-        const uint16_t *s = stage + y * SW + p->x;
-        for (int x = 0; x < p->w; ++x, ++i) {
-            p->mine[i] = s[x];
-            if (r[x] != s[x]) r[x] = s[x];
-        }
-        hw_dma_clean(r, (size_t)p->w * 2);
-    }
-    p->on = on;
-}
-
-static void paint_line(uint16_t *os)
-{
-    bool on = player_track() >= 0 && player_state() != PS_STOPPED;
-    if (!on && !row_patch.on) return;
-    patch_begin(&row_patch, os);
-    if (on) {
-        uint32_t d = player_dur_ms(), p = player_pos_ms();
-        int w = d ? (int)((uint64_t)p * SW / d) : 0;
-        if (w > SW) w = SW;
-        fill_rect(0, 0, w, 1, C_ACC);
-        fill_rect(w, 0, SW - w, 1, TH->line_track);
-    }
-    patch_end(&row_patch, os, on);
-}
-
-/* Called from the OS display timer (~10 Hz) with the OS's logical 320x240 screen. */
-void ui_paint_overlay(volatile uint16_t *target)
-{
-    if (ui_active || !target) return;
-    uint16_t *saved_fb = fb, *os = (uint16_t *)target;
-    paint_line(os);
-    int ring = corner_progress(&corner, hw_ms(), (uint32_t)ucfg.corner_ms);
-    if (ring || ring_patch.on) {
-        patch_begin(&ring_patch, os);
-        if (ring) draw_ring(ring);
-        patch_end(&ring_patch, os, ring != 0);
-    }
+    what();
     gfx_noclip();
-    fb = saved_fb;
+    fb = was;
+}
+static void line_itself(void)
+{
+    uint32_t d = player_dur_ms(), p = player_pos_ms();
+    int w = d ? (int)((uint64_t)p * SW / d) : 0;
+    if (w > SW) w = SW;
+    fill_rect(0, 0, w, 1, C_ACC);
+    fill_rect(w, 0, SW - w, 1, TH->line_track);
+}
+static void ring_itself(void) { draw_ring(over_ring); }
+enum { ANYWHERE = LAYER_HOME | LAYER_DOCUMENT | LAYER_SCRATCHPAD | LAYER_PAGES | LAYER_BROWSER };
+static LayerPatch line_patch = {.x = 0, .y = 0, .w = SW, .h = 1, .where = ANYWHERE};
+static LayerPatch ring_patch = {.x = RING_C - 12, .y = RING_C - 12, .w = 24, .h = 24, .where = ANYWHERE};
+static void draw_line_patch(void) { draw_over(&line_patch, line_itself); }
+static void draw_ring_patch(void) { draw_over(&ring_patch, ring_itself); }
+
+/* In nLayer's task for nTune, 10 times a second */
+void ui_paint_overlay(void)
+{
+    if (ui_active) return;
+    if (player_track() >= 0 && player_state() != PS_STOPPED) layer_patch(&line_patch, draw_line_patch);
+    else if (line_patch.under) layer_patch_off(&line_patch);
+    over_ring = corner_progress(&corner, hw_ms(), (uint32_t)ucfg.corner_ms);
+    if (over_ring) layer_patch(&ring_patch, draw_ring_patch);
+    else if (ring_patch.under) layer_patch_off(&ring_patch);
 }
 
 /* The hot corner over TI-OS: called every tick (10 ms) from nTune's own task, or
- * from the display timer while that task cannot run. */
+ * from nLayer's while that one cannot run. */
 static volatile bool corner_fired;
 static volatile int seen_x = -1, seen_y = -1;       /* where it last saw the pointer, for Diagnostics */
 static volatile uint32_t seen_at;
@@ -2247,7 +2203,7 @@ void ui_corner_watch(void)
     } else if (corner_fired) {
         /* Once is not enough: if TI-OS's event task is in our hook in that very moment, past the place that looks, it hears
            nothing and goes on to wait for its next event, up to a second. (One wake-up at a time waits in its queue.) */
-        if (!os_asleep) resident_wake();
+        if (!os_asleep) bg_wake();
     } else if (os_asleep) {
         corner_block(&corner, true);
         player_set_deep(true);
@@ -2257,7 +2213,7 @@ void ui_corner_watch(void)
         if (shown) { seen_x = x; seen_y = y; seen_at = t; }
         if (corner_step(&corner, t, shown, finger, x, y, (uint32_t)ucfg.corner_ms)) {
             corner_fired = true;
-            resident_wake();                        /* the event thread opens the panel */
+            bg_wake();                        /* the event thread opens the panel */
         }
         player_set_deep(!corner.resting && !corner_fired);  /* the panel may be coming, with its volume keys */
     }
@@ -2281,31 +2237,15 @@ void ui_corner_describe(char *b, unsigned n)
 }
 
 /* ---- a picture of nTune's over TI-OS, from an OS event callback ---- */
-static uint16_t base[SW * SH];                      /* TI-OS's picture, to put back */
-static bool waits;                                  /* nDrive does, since waits_since: see must_go */
-static uint32_t waits_since;
-
 static bool over_begin(void)
 {
-    volatile uint16_t *t = resident_framebuffer();
-    if (!t) return false;
+    off_key = link_waits = made_way = false;
+    layer_events(os_event);
+    if (!layer_open()) { layer_events(NULL); return false; }
     osptr_not_busy();
     ui_active = true;
-    waits = false;                                      /* not what nDrive waited for under an earlier screen */
     player_set_deep(false);
     gfx_in_os = true;
-    nkept = 0;
-    off_key = link_waits = made_way = false;
-    /* Before TI-OS reads its next event it may have to paint (after its clock the whole window underneath, which
-       can take most of a second): that belongs in the picture. TI-OS draws into one of its own in RAM and copies
-       it to the display: that is the one to keep. (The display's memory itself cannot be read back: it is turned
-       by the hardware on the way in.) */
-    os_events();
-    memcpy(base, (const uint16_t *)(uintptr_t)t, sizeof base);
-    hw_dma_clean((const uint16_t *)(uintptr_t)t, sizeof base);          /* nothing of it stays in the cache, see Patch */
-    patch_lift(&row_patch, base);
-    patch_lift(&ring_patch, base);
-    row_patch.on = ring_patch.on = false;
     osptr_arrow(true);
     osptr_settle();
     poll_os_pointer();
@@ -2318,27 +2258,11 @@ static bool over_begin(void)
 static void over_end(void)
 {
     uint32_t end = hw_ms();
-    uint16_t *pic = fb;
-    memcpy(pic, base, sizeof base);
-    paint_line(pic);                /* with the line on it at once, not only when TI-OS paints the next time */
-    fb = pic;
-    gfx_noclip();
-    gfx_present();
     osptr_arrow(false);
-    /* the release of the key or the pad, and what TI-OS makes of it a little later,
-       must not reach the app underneath */
-    uint32_t t0 = hw_ms(), quiet = t0;
-    while (hw_ms() - quiet < 150 && hw_ms() - t0 < 1500) {
-        player_service();
-        os_events();
-        now = hw_ms();
-        for (int i = 0; i < NKEYS; ++i) if (resident_key_down(&keymap[i])) quiet = now;
-        if (on_down() || oe.down) quiet = now;
-        ui_pause();
-    }
+    gfx_noclip();
+    layer_close();                  /* waits until the keys and the pad are let go: that must not reach the app underneath */
+    layer_events(NULL);
     corner_block(&corner, finger_stays(end));
-    for (int i = 0; i < nkept; ++i) resident_post(&kept[i]);
-    nkept = 0;
     gfx_in_os = false;
     player_set_deep(true);
     ui_active = false;
@@ -2357,15 +2281,8 @@ static void over_pause(void)
     ui_pause();
 }
 
-/* nDrive has a computer to serve and cannot, because nTune has the screen (only
- * when nTune was started first, see resident.c): make room for it. */
-static bool must_go(void)
-{
-    if (link_waits) return true;
-    if (player_output_open() || !resident_others_waiting()) { waits = false; return false; }
-    if (!waits) { waits = true; waits_since = now; }
-    return now - waits_since > 400;
-}
+/* a computer waits for TI-OS, or another program is to have the screen (Ctrl+Tab in nTabs) */
+static bool must_go(void) { return link_waits || layer_leaving(); }
 
 /* The display has gone off underneath nTune's screens: TI-OS may only be able to switch it on again when it gets its events back. */
 static bool in_the_dark(void)
@@ -2408,7 +2325,7 @@ static void run_corner_panel(void)
         }
         now = hw_ms();
         if (hud.open && draw_due()) {
-            memcpy(fb, base, sizeof base);
+            memcpy(fb, layer_under(), SW * SH * sizeof *fb);
             draw_hud();
             draw_progress_line();
             draw_toast();

@@ -9,25 +9,18 @@ left alone.
 | Where it runs | What it does |
 |---|---|
 | nTune's own Nucleus task (`player.c` `audio_task`, priority 49, 32 KB of stack), every tick (10 ms) | decodes ahead into a 5 s ring, keeps the USB queue filled, watches the hot corner; in calm moments writes files, decodes covers and gives the port back |
-| TI-OS's GUI task (priority 50), from the event hook (`bg.c` `event`) | nTune's screens, the panel, opening songs, connecting and closing the port |
+| TI-OS's GUI task (priority 50), called by nLayer (`bg.c` `event`, `in_gui`) | nTune's screens, the panel, opening songs, connecting and closing the port |
 | a second, small task (`player.c` `feeder`, priority 6: above TI-OS's GUI and storage, below its touchpad; 4 KB of stack), every 41 ms | only stands in for the first: when that has not filled the USB queue for 60 ms (it is waiting for the storage, or something above it computes) it passes on what is decoded |
-| TI-OS's display timer, 10 times a second (`bg.c` `tick`) | the line and the ring over TI-OS; watches the corner when the task is stuck for 80 ms, and fills the queue if even the second one could not |
+| nLayer's task for nTune, 10 times a second (`bg.c` `tick`) | the line and the ring over TI-OS (nLayer's patches); watches the corner when the first task is stuck for 80 ms |
 
-* `resident.c` is the hook framework of nKits/nDrive: the first program installs it, others
-  join. nTune works in any order with nDrive.
-* While nTune's screens or the panel are up the GUI task is inside nTune's event callback. It reads
-  TI-OS's events itself (`resident_drain`), so TI-OS keeps running, nDrive too; only the app
-  underneath stands still. Nothing waits for an event: `get_event` would sleep.
-* nDrive must answer its computer also while an event callback keeps the GUI task: nTune's screens, or a box of its own
-  (Ctrl+U). That goes through its reentry hook, which only its own copy of the framework knows. So when nDrive has joined after
-  nTune, nTune gives the installed hooks to nDrive's copy (`resident_hand_over`: same root, same code, the entry points of
-  `resident_gate.S` looked up in nDrive's block of the heap), and all is as if nDrive had been first. Should an nDrive ever look
-  different, nothing is changed; the panel and nTune's screens then close when it has waited for 0.4 s (`ui.c` `must_go`).
-* newlib is not made for two tasks either. `native.c` replaces its memory and file calls with TI-OS's own, and puts a lock
+* [nLayer](https://github.com/rcdri/nLayer) (`nlayer/`) keeps nTune loaded, brings it TI-OS's events, and puts back what is underneath its pictures.
+  Several programs use it at once, in any order.
+* While nTune's screens or the panel are up the GUI task is inside a call of nTune's. It has TI-OS's events come round itself
+  (`layer_pump`, with `ui.c` `os_event` to look at them), so TI-OS keeps running, and other programs too (nDrive answers its computer
+  meanwhile); only the app underneath stands still. What is meant for TI-OS it gets when the screen has closed.
+* newlib is not made for two tasks either. nLayer replaces its memory and file calls with TI-OS's own, and puts a lock
   around the one place that both sides use: handing out a `FILE`.
-* The display timer runs on TI-OS's system timer stack: **1 KB**. Nothing that prints may be called from
-  there (`ua_on_timer`). `tests/emu/stack.py` measures what is left.
-* No system calls (SWI) from the resident copy: Ndless's handler is not made for two tasks. `native.c`
+* No system calls (SWI) from the resident copy: Ndless's handler is not made for two tasks. nLayer
   calls TI-OS directly. The program leaves with `_exit()`, never through `exit()`.
 
 ## The stream and its lock
@@ -103,7 +96,7 @@ or from the last point of the seek table. MP3 goes by the table of contents, Vor
 
 Ndless would read, unpack and start 720 KB, which takes half a second with the storage busy, only for that copy to ask the resident one
 for its screens. `reopen.c` stands in front of Ndless's own hook in TI-OS (where TI-OS has found that a document is not one of its
-own) and answers for the files that are this very build: name, size and time of the last change, noted by `main()` when such a file
+own) and answers for the files that are this very build: name, size and time of the last change, noted when such a file
 has started. For every other file, also another version of nTune, Ndless goes on as if nothing were there. If TI-OS or Ndless do
 not look as expected in that place, nothing is changed and opening takes the long way. Ndless puts its hook there after the programs in
 its startup folder have run, so `bg.c` looks every half second.
@@ -120,7 +113,7 @@ run inside the installer, which crashes when the box is closed (seen with anothe
 * `corner.c` is the rule alone, without hardware. TI-OS's arrow stops at (1, 2) and creeps down and to the
   left under a resting finger, so a rest begins within 4 px and goes on within 32. A new touch, or TI-OS
   showing the pointer again, is a new try. While TI-OS is busy its clock stands in for the pointer; a rest goes on then (`awake`).
-* When the time is up nTune's task calls TI-OS's event task (`resident_wake`), which opens the panel. It calls again every tick until
+* When the time is up nTune's task calls TI-OS's event task (`bg_wake`), which opens the panel. It calls again every tick until
   that has happened: a call that comes while the event task is just in the hook goes unheard, and its next event may be a second away.
   If TI-OS is busy for long, the call lapses once the pointer is 64 px away (`corner_lapsed`). The call for nTune's own screens (nTune
   started once more, or its screens coming back after standby) is repeated in the same way (`bg.c` `watch`).

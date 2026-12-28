@@ -109,7 +109,7 @@ static void advance(void)
 
 uint32_t hw_ms(void)
 {
-    /* called from the GUI side and from the OS display timer: keep it atomic */
+    /* called from the GUI side and from nTune's tasks: keep it atomic */
     uint32_t c = cpsr_get();
     cpsr_c_set(c | 0xC0);
     advance();

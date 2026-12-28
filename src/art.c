@@ -7,7 +7,7 @@
 #include "art.h"
 #include "tags.h"
 #include "hw.h"
-#include "native.h"
+#include "heap.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,7 +40,7 @@ static uint64_t need_bytes(const uint8_t *d, size_t len, int w, int h, int size)
 /* what may be used, leaving TI-OS 5 MB */
 static uint64_t room_bytes(void)
 {
-    uint32_t free_now = native_heap_free(), keep = 5u << 20;
+    uint32_t free_now = heap_free(), keep = 5u << 20;
     if (!free_now) return 12u << 20;                        /* not known on this OS */
     return free_now > keep ? free_now - keep : 0;
 }

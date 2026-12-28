@@ -1,4 +1,5 @@
 #include "gfx.h"
+#include "layer.h"
 #include <os.h>
 #include <libndls.h>
 #include <stdlib.h>
@@ -13,11 +14,9 @@
 uint16_t *fb;
 static int cx0, cy0, cx1 = SW, cy1 = SH;
 
-/* (not from malloc: when nTune has been loaded, and is resident, everything it needs to open must be there) */
-static uint16_t screen[SW * SH] __attribute__((aligned(32)));
 void gfx_init(void)
 {
-    fb = screen;
+    fb = layer_canvas();
     lcd_init(SCR_320x240_565);
 }
 
@@ -26,11 +25,10 @@ void gfx_end(void)
     lcd_init(SCR_TYPE_INVALID);
 }
 
-#include "resident.h"
-bool gfx_in_os;                       /* drawing over TI-OS from a resident callback */
+bool gfx_in_os;                       /* drawing over TI-OS, on nLayer's screen */
 void gfx_present(void)
 {
-    if (gfx_in_os) resident_present_screen(fb);
+    if (gfx_in_os) layer_show();
     else lcd_blit(fb, SCR_320x240_565);
 }
 

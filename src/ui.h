@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#define NTUNE_VERSION "1.4.0"
 
 typedef struct {
     int accent;          /* index into the accent palette */
@@ -24,9 +25,9 @@ void ui_standalone(void);
 
 /* resident (over TI-OS) */
 extern bool ui_active;
-void ui_paint_overlay(volatile uint16_t *target);   /* OS display timer */
+void ui_paint_overlay(void);                        /* nLayer's task, 10 times a second */
 bool ui_dark(void);                                 /* the display is off: nothing of nTune's may open */
-void ui_corner_watch(void);                         /* nTune's task, every tick (or the display timer) */
+void ui_corner_watch(void);                         /* nTune's task, every tick (or nLayer's) */
 bool ui_corner_overdue(void);                       /* that task has not come round to it for a while */
 void ui_corner_press(int x, int y);                 /* OS event thread: the pad was pressed there */
 bool ui_corner_pending(void);                       /* the event thread should open the panel */

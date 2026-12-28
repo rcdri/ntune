@@ -9,7 +9,7 @@ for l in rep.split('\n'):
     if m and m[1] < '10c4e000':
         for i, x in enumerate(m[4].split()): W[int(m[3], 16) + 4 * i] = int(x, 16)
 tests = []
-for f in ('bg', 'native', 'ospower', 'osptr', 'ostask', 'reopen'):
+for f in ('bg', 'ospower', 'osptr', 'ostask', 'reopen'):
     s = re.sub(r'/\*.*?\*/', ' ', open(f'{src}/{f}.c').read(), flags=re.S); s = re.sub(r'\bOS_CURSOR_SET\b(?!\s+0x)', '0x1000983cu', s)
     for at, name in re.findall(r'OS_SAME\((0x\w+), (\w+)\)', s):
         d = [m for m in re.finditer(r'uint32_t [^;{}]*\b' + name + r'\[\d*\] = \{([^}]*)\}', s) if m.start() < s.index(f'OS_SAME({at}, {name})')][-1]; tests.append((f, at, name, d[1]))

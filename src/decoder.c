@@ -28,10 +28,11 @@
 /* File access: the OS's native calls through the resident layer when it is
  * installed (they keep working after main() returns and from OS callbacks),
  * newlib stdio otherwise. */
-#include "resident.h"
-#include "native.h"
+#include "bg.h"
+#include "heap.h"
 #include "mem.h"
 #include <fcntl.h>
+#include <unistd.h>
 #include <sys/stat.h>
 /* TI-OS's storage serves one at a time, and looks for the place for a tenth of a second whenever somebody else has read elsewhere
  * meanwhile; while TI-OS opens an app or goes through its folders that is every time. The reading itself is fast (8 MB/s). So a turn has
@@ -40,7 +41,6 @@
 #define AHEAD_FIRST 8192u
 typedef struct {
     int fd;
-    FILE *fp;
     long pos, size, base;               /* base: what begins the file is skipped, see xf_skip */
     long os_at;                         /* where TI-OS is in the file, base included */
     uint8_t *buf;                       /* the file from AT on, HAVE bytes of it */
@@ -50,8 +50,7 @@ typedef struct {
 static void xf_close(XF *x)
 {
     if (!x) return;
-    if (x->fp) fclose(x->fp);
-    if (x->fd >= 0) resident_close(x->fd);
+    if (x->fd >= 0) close(x->fd);
     free(x->buf);
     free(x);
 }
@@ -63,13 +62,12 @@ static XF *xf_open(const char *path)
     struct stat st;
     if (stat(path, &st)) { free(x); return NULL; }
     x->size = (long)st.st_size;
-    if (resident_ready()) x->fd = resident_open(path, O_RDONLY, 0);
-    else x->fp = fopen(path, "rb");
+    x->fd = open(path, O_RDONLY, 0);
     /* alone, with TI-OS stopped, nothing else runs while a file is read */
-    unsigned refused = native_refusals();
-    for (x->room = x->fp ? 32768 : AHEAD; x->room >= AHEAD_FIRST && !(x->buf = malloc(x->room)); x->room /= 2) {}
-    if (x->buf) native_forgive(refused);
-    if ((x->fd < 0 && !x->fp) || !x->buf) { xf_close(x); return NULL; }
+    unsigned refused = heap_refusals();
+    for (x->room = g_os_live ? AHEAD : 32768; x->room >= AHEAD_FIRST && !(x->buf = malloc(x->room)); x->room /= 2) {}
+    if (x->buf) heap_forgive(refused);
+    if (x->fd < 0 || !x->buf) { xf_close(x); return NULL; }
     return x;
 }
 /* N more bytes of the file at the end of the buffer */
@@ -80,11 +78,11 @@ static void xf_get(XF *x, unsigned n)
     n -= (unsigned)(from + (long)n) & 4095u;                    /* the next one begins with a page of the storage */
     if ((long)n > left) n = left > 0 ? (unsigned)left : 0;
     if (x->os_at != from) {
-        if (x->fp ? fseek(x->fp, from, SEEK_SET) != 0 : resident_seek(x->fd, (int)from, SEEK_SET) < 0) return;
+        if (lseek(x->fd, from, SEEK_SET) < 0) return;
         x->os_at = from;
     }
     for (unsigned end = x->have + n; x->have < end;) {
-        int r = x->fp ? (int)fread(x->buf + x->have, 1, end - x->have, x->fp) : resident_read(x->fd, x->buf + x->have, end - x->have);
+        int r = (int)read(x->fd, x->buf + x->have, end - x->have);
         if (r <= 0) break;
         x->have += (unsigned)r;
         x->os_at += r;
@@ -846,12 +844,12 @@ Decoder *dec_open(const char *path, char *err, unsigned errlen)
     AudioFormat fmt = audio_format_of(path);
     if (fmt == FMT_UNKNOWN) { snprintf(err, errlen, "Unsupported file type"); return NULL; }
     Decoder *d = calloc(1, sizeof *d);
-    unsigned refused = native_refusals();
+    unsigned refused = heap_refusals();
     if (!d) { snprintf(err, errlen, DEC_NO_MEMORY); return NULL; }
     mem_ring(&d->mem);
     d->fmt = fmt;
     d->f = xf_open(path);
-    if (!d->f) { snprintf(err, errlen, native_starved(refused) ? DEC_NO_MEMORY : "Cannot open the file"); free(d); return NULL; }
+    if (!d->f) { snprintf(err, errlen, heap_starved(refused) ? DEC_NO_MEMORY : "Cannot open the file"); free(d); return NULL; }
     if (fmt == FMT_OGG) {
         d->fmt = fmt = ogg_codec(d->f);
         if (fmt == FMT_UNKNOWN) { snprintf(err, errlen, "Not an Ogg Vorbis or Opus file"); dec_close(d); return NULL; }
@@ -859,7 +857,7 @@ Decoder *dec_open(const char *path, char *err, unsigned errlen)
     bool ok = fmt == FMT_MP3 ? mp3_open(d) : fmt == FMT_FLAC ? flac_open(d) : fmt == FMT_WAV ? wav_open(d)
             : fmt == FMT_OPUS ? opus_open(d) : vorbis_open(d);
     if (!ok) {
-        snprintf(err, errlen, native_starved(refused) ? DEC_NO_MEMORY : fmt == FMT_MP3 ? "Not a valid MP3 file" : fmt == FMT_FLAC ? "Cannot decode this FLAC file"
+        snprintf(err, errlen, heap_starved(refused) ? DEC_NO_MEMORY : fmt == FMT_MP3 ? "Not a valid MP3 file" : fmt == FMT_FLAC ? "Cannot decode this FLAC file"
                               : fmt == FMT_WAV ? "Unsupported WAV format" : fmt == FMT_OPUS ? "Cannot decode this Opus file"
                                                                                            : "Cannot decode this Vorbis file");
         dec_close(d);

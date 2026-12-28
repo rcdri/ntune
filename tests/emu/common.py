@@ -59,8 +59,8 @@ def ntune_syms(e, elf=ELF):
     """opening nTune again loads a second copy that only calls the first: take the one that is set up"""
     def ok(ready):
         def check(s, b, ram):
-            a = b + s.s['shared'] - RAM0
-            return 0 <= a < len(ram) - 8 and struct.unpack_from('<I', ram, a)[0] == 0x6e54756e and (not ready or ram[a + 4] == 1)
+            a, r = b + s.s['own'] - RAM0, b + s.s['ready'] - RAM0                   # nLayer's HubApp: + 4 the program's id
+            return 0 <= min(a, r) and max(a, r) < len(ram) - 8 and struct.unpack_from('<I', ram, a + 4)[0] == 0x6e54756e and (not ready or ram[r] == 1)
         return check
     try: return Syms(e, elf, '---- ntune usb open ----', ok(True))
     except Exception: return Syms(e, elf, '---- ntune usb open ----', ok(False))
@@ -192,8 +192,11 @@ def leave(e, s=None):
         e.key('esc'); e.wait(500)
     return go_home(e)
 def in_hook(e, s, yes):
-    """as if an event callback (of nDrive's, with a message open) had TI-OS's event task: nTune's is not called then. ResidentRoot.reading, nKits' ABI 11"""
-    a = s.get('root') + 720; v = e.peek(a); e.poke(a, v & ~0xff00 | yes << 8)
+    """as if another program of nLayer's had the screen: nTune is not called then. Hub.screens"""
+    if yes != getattr(e, 'other_screen', False): a = s.get('hub') + 28; e.poke(a, e.peek(a) + (1 if yes else -1)); e.other_screen = yes
+def nested(e, s):
+    """is somebody's event callback still running (nDrive's, with a dialog open, or nTune's screens)? Hub.depth"""
+    return e.peek(s.get('hub') + 24) > 0
 
 def to_corner(e, rest=0, tries=12):
     """push the pointer into the corner; REST: then let the finger lie there that long"""
@@ -209,8 +212,7 @@ def rest(e, s, longest=9000):
     """The arrow is in the corner. A finger comes to rest there, and stays until the panel opens or has to be given up: ('ok', ms) after which it did;
     ('no', why) it could not, and nobody would expect it; ('MISSED', what) it should have come: the time (2 s) counts from when the arrow, or TI-OS's clock
     instead of it, shows there; the panel then opens as soon as TI-OS has time for it, that is when it asks for its next event"""
-    root, dwell, t0 = s.get('root') + 720, s.get('ucfg', 8), e.now(); start = seen = due = own = first = loop = None; alive = turns = 0; x, y = e.tip(); log = []; why = ''
-    sysc = e.peek(root - 720 + 564)                             # ResidentRoot.syscall_busy: no event callbacks then
+    dwell, t0 = s.get('ucfg', 8), e.now(); start = seen = due = own = first = loop = None; alive = turns = 0; x, y = e.tip(); log = []; why = ''
     if s.byte('hud'): return 'no', 'the panel is open'
     if x > 5 or y > 6: return 'no', 'the arrow is not there'
     if not s.get('heard_uid'): return 'no', 'nothing is loaded'
@@ -221,7 +223,7 @@ def rest(e, s, longest=9000):
         e.wait(10); now = e.now()
         if s.byte('hud'): break
         if not e.display_on(): why = 'the display is off'; due = None; break
-        clock, other = e.peek(0x1148d1fc) == 7, e.peek(root) >> 8 & 1
+        clock, other = e.peek(0x1148d1fc) == 7, e.peek(s.get('hub') + 28) > 0 and not s.byte('ui_active')
         if e.peek(0x1140a698) or clock and e.peek(0x113c4a90 + 8) and e.peek(0x113c4a90 + 12): seen = now; start = start or now
         elif start and now - seen > 500: start = None
         if not start: why = 'no pointer there'
@@ -231,8 +233,7 @@ def rest(e, s, longest=9000):
             if not first and not other and not s.byte('hud'): why = "nTune's screens have come back after the standby"; due = None; break
             if s.get('now') != loop: turns += 1; loop = s.get('now'); alive = now
             if s.byte('menu') or not other and now - alive > 400: start = None; why = "nTune's menu, or it is looking for earphones"
-        if e.peek(sysc) & 255: other = 1; why = "Ndless's own message"
-        elif clock or other: why = 'TI-OS computes' if clock else "nDrive's message"
+        if clock or other: why = 'TI-OS computes' if clock else "another program's screen"
         if not log or log[-1][1:] != (bool(start), clock, other): log.append((round(now - t0), bool(start), clock, other))
         if not start or now < start + dwell + 100 or clock or other: due = None
         elif not due: due = now, asked()

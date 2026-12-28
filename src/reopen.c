@@ -1,6 +1,7 @@
 #include "reopen.h"
 #include "hw.h"
 #include "osmap.h"
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -41,6 +42,14 @@ void reopen_know(OwnFile l[OWN_FILES], const char *path)
     l[at].size = (uint32_t)st.st_size;
 }
 
+static char last[270];                                  /* the last file that was not known to be ours */
+void reopen_learn(OwnFile l[OWN_FILES])
+{
+    struct stat st;                                     /* (nTune's screens can also be asked for without that) */
+    if (*last && l[0].size && !stat(last, &st) && (uint32_t)st.st_size == l[0].size) reopen_know(l, last);
+    *last = 0;
+}
+
 static int ours(const char *half)
 {
     char path[280];
@@ -68,6 +77,7 @@ static int ours(const char *half)
 __attribute__((used)) int reopen_ours(const char *half)
 {
     if (ours(half)) return 1;
+    snprintf(last, sizeof last, "/documents/%.250s", half + (*half == '/'));
     other_cb();
     return 0;
 }

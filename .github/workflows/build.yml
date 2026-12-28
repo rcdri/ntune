@@ -46,7 +46,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ndless-sdk" -DPython3_EXECUTABLE="$RUNNER_TEMP/venv/bin/python"
           cmake --build build
           sha256sum build/ntune.tns
-          echo "version=$(sed -n 's/^#define NTUNE_VERSION "\(.*\)"$/\1/p' src/ui.c)" >> "$GITHUB_OUTPUT"
+          echo "version=$(sed -n 's/^#define NTUNE_VERSION "\(.*\)"$/\1/p' src/ui.h)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:

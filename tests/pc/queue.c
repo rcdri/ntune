@@ -17,11 +17,10 @@ uint32_t hw_crit_enter(void) { return 0; } void hw_crit_exit(uint32_t s) { (void
 bool ostask_start(void (*f)(void), const char **w) { (void)f; (void)w; return false; }
 void ostask_start_feeder(void (*f)(void)) { (void)f; }
 void ostask_sleep(unsigned t) { (void)t; } void ostask_give_way(bool y) { (void)y; }
-unsigned native_heap_free(void) { return 25u << 20; }
+unsigned heap_free(void) { return 25u << 20; }
 bool ospower_empty(void) { return false; } void ospower_hold(bool y) { (void)y; }
 void osptr_describe(char *b, size_t n) { if (n) *b = 0; }
-void resident_wake(void) {} bool resident_ready(void) { return false; }
-int resident_remove(const char *p) { (void)p; return -1; } int resident_rename(const char *a, const char *b) { (void)a; (void)b; return -1; }
+void bg_wake(void) {}
 int library_find_path(const char *p) { for (int i = 0; i < lib.ntracks; ++i) if (!strcmp(lib.tracks[i].path, p)) return i; return -1; }
 int library_find_moved(const char *p, uint32_t s) { (void)p; (void)s; return -1; }
 static int saves; void app_save(void) { ++saves; }

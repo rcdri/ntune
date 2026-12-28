@@ -31,7 +31,7 @@ void player_make_way(void);
 void player_release_output(void);       /* pause and give the USB port back to TI-OS */
 void player_service(void);               /* GUI side: transitions, and decoding where there is no task */
 void player_set_poll_hook(void (*f)(void));   /* stand-alone: called between decode steps */
-void player_tick(void);                  /* OS display timer */
+void player_tick(void);                  /* nLayer's task, 10 times a second */
 bool player_wants_events(void);
 bool player_output_open(void);
 

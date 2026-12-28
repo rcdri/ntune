@@ -4,17 +4,11 @@ find_package(Ndless 0.1 CONFIG REQUIRED)
 set(MAD src/mad/bit.c src/mad/fixed.c src/mad/frame.c src/mad/huffman.c src/mad/layer12.c src/mad/layer3.c
         src/mad/stream.c src/mad/synth.c src/mad/timer.c)
 set(NTUNE_SRC src/main.c src/mem.c src/hw.c src/usb_audio.c src/decoder.c src/tags.c src/library.c src/player.c src/keep.c
-            src/gfx.c src/art.c src/ui.c src/bg.c src/native.c src/ostask.c src/osmap.c src/ospower.c src/osptr.c src/ownptr.c src/corner.c src/trace.c src/tipad.c src/padclock.c
-            src/resident.c src/resident_gate.S src/reopen.c src/reopen_gate.S)
-file(GLOB NTUNE_HDR ${CMAKE_SOURCE_DIR}/src/*.h)
-list(TRANSFORM NTUNE_SRC PREPEND ${CMAKE_SOURCE_DIR}/ OUTPUT_VARIABLE NTUNE_ABS)
-set(BUILD_ID_H ${CMAKE_BINARY_DIR}/gen/build_id.h)
-add_custom_command(OUTPUT ${BUILD_ID_H}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/gen
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/build_id.py ${BUILD_ID_H} ${NTUNE_ABS} ${NTUNE_HDR}
-    DEPENDS ${NTUNE_ABS} ${NTUNE_HDR} ${CMAKE_SOURCE_DIR}/tools/build_id.py VERBATIM)
+            src/gfx.c src/art.c src/ui.c src/bg.c src/heap.c src/ostask.c src/osmap.c src/ospower.c src/osptr.c src/ownptr.c src/corner.c src/trace.c src/tipad.c src/padclock.c
+            src/reopen.c src/reopen_gate.S)
+include(${CMAKE_SOURCE_DIR}/nlayer/cmake/nLayer.cmake)
 add_nspire_program(ntune
-    SOURCES ${NTUNE_SRC} ${BUILD_ID_H} ${MAD}
+    SOURCES ${NTUNE_SRC} ${MAD}
     NAME "nTune"
     AUTHOR "rcdri"
     GENZEHN_FLAGS --240x320-support true --uses-lcd-blit true
@@ -22,7 +16,7 @@ add_nspire_program(ntune
 target_compile_options(ntune PRIVATE -marm -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 set_source_files_properties(${MAD} src/art.c src/decoder.c PROPERTIES COMPILE_OPTIONS "-w")
 target_compile_definitions(ntune PRIVATE HAVE_CONFIG_H)
-target_include_directories(ntune PRIVATE src src/mad ${CMAKE_BINARY_DIR}/gen)
+target_include_directories(ntune PRIVATE src src/mad)
 
 # ---- Ogg Vorbis and Opus: libogg, Tremor (integer Vorbis), libopus (fixed point) and
 # opusfile, all BSD licensed. Each is its own library so libmad's HAVE_CONFIG_H and
@@ -61,8 +55,4 @@ target_include_directories(ntune_opusfile PRIVATE ${V}/opusfile)
 target_link_libraries(ntune_opusfile PUBLIC ntune_opus ntune_ogg)
 
 target_link_libraries(ntune PRIVATE ntune_opusfile ntune_tremor m)
-# every use of these, in the codecs and newlib too, goes through src/native.c
-foreach(f malloc free realloc calloc _malloc_r _free_r _realloc_r _calloc_r _open _close _read _write _lseek _stat
-          mkdir nuc_opendir nuc_readdir nuc_closedir __sfp)
-    target_link_options(ntune PRIVATE -Wl,--wrap=${f})
-endforeach()
+layer_program(ntune)

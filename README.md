@@ -7,7 +7,7 @@ mini-USB adapter. You don't need an OTG adapter.
 ## Install or update
 
 1. **Restart the calculator** if an older nTune has been opened since the last start: it
-   stays resident until then. (A new file opened over an old one says so and does nothing.)
+   stays loaded until then. (A new file opened over an old one says so and does nothing.)
 2. Copy [`ntune.tns`](https://github.com/rcdri/ntune/releases/latest) to the calculator, for example to `/ntune`. To have it start with the
    calculator, silently, put it in `/ndless/startup` (that adds about half a second); nDrive and nTheme can be there too, in any order.
 3. Put music anywhere in **My Documents**: MP3, FLAC, WAV, Ogg Vorbis (`.ogg`, `.oga`, `.ogx`) and
@@ -136,6 +136,9 @@ did in the last minutes of use. It can be played back in the emulator (`tests/em
 On an OS version nTune does not know it cannot stay resident. It then runs alone, with
 TI-OS stopped and a copy of TI-OS's pointer; the music ends when you leave.
 
+The tools of nKits that stay in the background (nClock, nCapture...) can run next to nTune from 1.4.0 on. An nDrive from before
+the change to nLayer can, too, but only a new one answers a computer while nTune's screens are open.
+
 ## What has been tested
 
 nTune runs on the CX II-T and the CX II with OS 6.4.0.74, Ndless r2023 and USB-C EarPods behind a passive adapter. Most of the testing happens
@@ -183,7 +186,7 @@ License), rendered to 4-bit bitmaps by `tools/mkfont.py`. Third-party code:
 
 * `src/usb_audio.c`, `src/hw.c`: how a USB transfer is described and set up, and the cache maintenance for it, are from
   [nMedia](https://github.com/GigaZelensky/Nspire-MediaPlayer-Ndless), (C) 2026 GigaZelensky, GPL v3, modified
-* `src/resident.*`: from [nKits](https://github.com/Ziyang-Bai/nKits), (C) 2026 Ziyang-Bai, GPL v3, modified
+* `nlayer`: [nLayer](https://github.com/rcdri/nLayer), what lets nTune live beside TI-OS, (C) 2026 rcdri, Mozilla Public License 2.0
 * libmad (GPL v2 or later, (C) Underbit Technologies, `src/mad/COPYING`)
 * dr_flac (public domain / MIT-0), stb_image (public domain / MIT; decoding at reduced size,
   progressive files with restart markers and two bounds checks were added, marked "nTune")

@@ -3,6 +3,7 @@
 has changed nDrive disconnects and is another device; else the copy goes on. No piece of a file stays behind, the other files are as they were, the computer finds the new
 device, and nTune's corner works."""
 from common import *
+import common
 import hashlib, shutil
 t = Test(__doc__, mhz=Real(), n=8, song='light'); R = t.R; did = {}; md5 = lambda b: hashlib.md5(b or b'').hexdigest(); f = os.path.join(WORK, t.tag + '.copy')
 if t.start == 'music' or not shutil.which('mcopy') or not shutil.which('fsck.fat'): sys.exit('needs nDrive, mtools and dosfstools')
@@ -12,7 +13,7 @@ def status(im):
     """is nDrive's first box up? It is wider than TI-OS's own"""
     return dialog(im, ((100, 206), (298, 30), (160, 198), (30, 206)))
 with t.emu() as (e, s):
-    root = s.get('root') + 720; nested = lambda: e.peek(root) >> 8 & 1; D = Drive(e, os.path.join(WORK, t.tag + '.disk')); want = None
+    nested = lambda: common.nested(e, s); D = Drive(e, os.path.join(WORK, t.tag + '.disk')); want = None
     def device():
         """plugs the cable in again: 'mtp' or 'drive', and is it all of the calculator that shows?"""
         e.cmd('msc unplug', 'msc off', 'unplug', 'plug none'); e.wait(1500); e.cmd('portoff'); e.wait(300); r = e.cmd('ls /'); t.ok('Music' in r or 'documents' in r, "TI's link does not answer", True)

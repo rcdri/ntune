@@ -1,13 +1,12 @@
 #include "keep.h"
-#include "resident.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
 /* TI-OS never renames a file over another one */
-static bool drop(const char *p) { return !(resident_ready() ? resident_remove(p) : remove(p)); }
-static bool name(const char *a, const char *b) { return !(resident_ready() ? resident_rename(a, b) : rename(a, b)); }
+static bool drop(const char *p) { return !remove(p); }
+static bool name(const char *a, const char *b) { return !rename(a, b); }
 static bool there(const char *p) { struct stat st; return !stat(p, &st); }
 
 void keep_name(const char *path, char out[128])

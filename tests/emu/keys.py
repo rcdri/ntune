@@ -7,14 +7,15 @@ KEYS = 'up down left right enter ret esc tab menu del plus minus 2 4 5 6 7 8 9 c
 OTHER = 'on esc click up down left right shift enter ret menu doc punct 5 7 9 4 6 del'.split()
 with t.emu() as (e, s):
     t.ok(open_ntune(e, s=s), 'nTune not found'); e.wait(2500)
-    t.ok(s.s['kdown'] - s.s['kprev'] == 52, 'the key arrays have changed: adapt this test')
-    e.cmd(f"tp {s.addr('note_activity'):x} keys 26 {s.addr('kprev'):x}")                 # once a frame: the keys before and now
+    first, was, now = min(s.s['kdown'], s.s['kprev']), 0 if s.s['kprev'] < s.s['kdown'] else 52, 0 if s.s['kdown'] < s.s['kprev'] else 52          # two arrays, one behind the other
+    t.ok(abs(s.s['kdown'] - s.s['kprev']) == 52, 'the key arrays have changed: adapt this test')
+    e.cmd(f"tp {s.addr('note_activity'):x} keys 26 {s.addr('kdown') + first - s.s['kdown']:x}")                 # once a frame: the keys before and now
     def edges(steps):
         """steps: (commands, ms). The presses nTune's loop saw meanwhile, in order"""
         out = []
         for m in re.finditer(r'\[tp keys .*? task=gui ([0-9a-f ]+)\]', ''.join(e.cmd(*c, f'wait {ms}') for c, ms in steps)):
             b = b''.join(struct.pack('<I', int(w, 16)) for w in m[1].split())
-            out += [KEYS[i] for i in range(51) if b[52 + i] and not b[i]]
+            out += [KEYS[i] for i in range(51) if b[now + i] and not b[was + i]]
         return out
     def tap(k, ms=60): return [([f'hold {k}'], ms), ([f'release {k}'], 120)]
     def seen(what, got, want): t.ok(got == want, f'{what}: seen {got}')
