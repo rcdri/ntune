@@ -1,4 +1,4 @@
-# Builds ntune.tns. It is at the bottom of the run's page afterwards, ready to be copied to the calculator.
+# Builds ntune.tns with every push. On main it is published as a release afterwards, if it is not the file of the newest release already.
 name: Build
 
 on:
@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: read
+
+concurrency: build-${{ github.ref }}      # one after the other, so that the newest release is from the newest push
 
 jobs:
   build:
@@ -37,15 +39,47 @@ jobs:
           cmake --install build/sdk-release
 
       - name: Build nTune
+        id: ntune
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/ndless-sdk/share/ndless/cmake/TI-Nspire-Toolchain.cmake" \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/ndless-sdk" -DPython3_EXECUTABLE="$RUNNER_TEMP/venv/bin/python"
           cmake --build build
           sha256sum build/ntune.tns
+          echo "version=$(sed -n 's/^#define NTUNE_VERSION "\(.*\)"$/\1/p' src/ui.c)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
           path: build/ntune.tns
           archive: false          # the file itself, not a .zip
           if-no-files-found: error
+    outputs:
+      version: ${{ steps.ntune.outputs.version }}
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ntune.tns
+
+      - name: Publish ntune.tns
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # The same source always gives the same file, so after a change of the README, say, there is nothing new to publish.
+          if gh release download --pattern ntune.tns --output newest.tns && cmp ntune.tns newest.tns; then
+            echo "The newest release has this file already."
+            exit 0
+          fi
+          first=v${VERSION:?}; tag=$first                   # v1.3.11, and v1.3.11-2 for another file with the same version
+          n=1
+          while gh release view "$tag" > /dev/null 2>&1; do n=$((n + 1)); tag=$first-$n; done
+          gh release create "$tag" ntune.tns --target "$GITHUB_SHA" --latest --title "nTune ${tag#v}" --generate-notes \
+            --notes "Copy \`ntune.tns\` to the calculator: [how]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#install-or-update)."

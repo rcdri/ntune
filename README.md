@@ -10,7 +10,7 @@ mini-USB adapter. You don't need an OTG adapter.
 
 1. **Restart the calculator** if an older nTune has been opened since the last start: it
    stays resident until then. (A new file opened over an old one says so and does nothing.)
-2. Copy `ntune.tns` ([where to get it](#build-and-test)) to the calculator, for example to `/ntune`. To have it start with the
+2. Copy [`ntune.tns`](https://github.com/rcdri/ntune/releases/latest) to the calculator, for example to `/ntune`. To have it start with the
    calculator, silently, put it in `/ndless/startup` (that adds about half a second); nDrive and nTheme can be there too, in any order.
 3. Put music anywhere in **My Documents**: MP3, FLAC, WAV, Ogg Vorbis (`.ogg`, `.oga`) and
    Opus (`.opus`), with or without an extra `.tns` at the end.
@@ -162,11 +162,11 @@ in hours of listening. (Apple's EarPods are synchronous: that does not concern t
 
 ## Build and test
 
-GitHub builds `ntune.tns` with every push: open the newest run under **Actions**, the file is at the bottom of its page (for 90 days,
-and only when you are logged in).
+GitHub builds `ntune.tns` with every push to `main` and, when it has changed, publishes it under
+[Releases](https://github.com/rcdri/ntune/releases) (`.github/workflows/build.yml`).
 
 To build it yourself you need ARM GCC, CMake, Ninja, Python with pyelftools, and the Ndless r2023 SDK from
-[ndless-sdk-cmake](https://github.com/giraf-fe/ndless-sdk-cmake), installed to `$NDLESS_SDK` here. `.github/workflows/build.yml` has every step.
+[ndless-sdk-cmake](https://github.com/giraf-fe/ndless-sdk-cmake), installed to `$NDLESS_SDK` here. The workflow has every step.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \

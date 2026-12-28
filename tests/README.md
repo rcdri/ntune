@@ -20,9 +20,9 @@ without those the other tests with nDrive leave out its USB drive.
 export NSPIRE_EMU=$HOME/nspire/emu NTUNE_BUILD=$PWD/build NDRIVE=/path/to/ndrive.tns
 export NTHEME=/path/to/nTheme.tns             # optional: the everyday calculators have it too
 export OTHER_BUILD=/path/to/another/build     # optional, for version.py and reopen.py
-python3 tests/emu/run_all.py --quick          # every test once, shorter: 13 minutes on two cores
-python3 tests/emu/run_all.py                  # all of them: 40 minutes; --long adds hours of random use
-python3 tests/emu/run_all.py --matrix         # and every test on every kind of calculator: 90 minutes, before a release
+python3 tests/emu/run_all.py --quick          # every test once, shorter: half an hour on two cores
+python3 tests/emu/run_all.py                  # all of them: a bit over an hour; --long adds hours of random use
+python3 tests/emu/run_all.py --matrix         # and every test on every kind of calculator: two and a half hours
 python3 tests/emu/run_all.py corner plug      # only these; --list says what would run
 python3 tests/emu/corner.py --start ntnd --mhz real --seed 3 -n 100     # one by itself; every one has --help
 python3 tests/emu/replay.py report.txt.tns    # a report from a calculator (Settings > Diagnostics > S) against the emulator
