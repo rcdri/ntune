@@ -1,5 +1,6 @@
 #include "reopen.h"
 #include "hw.h"
+#include "osmap.h"
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -7,7 +8,7 @@
 /* OS 6.4.0.74, CX II-T: where TI-OS has found that a document is not one of its own, Ndless (plh_hook_44 in its
  * ploaderhook.c) has put "ldr pc, [pc, #-4]" and the address of its hook. The path, from My Documents on, is on the
  * stack. After a program has run Ndless goes back to where the function ends, with all registers as they were. */
-#define HOOK_AT 0x100281acu
+#define HOOK_AT os_at(0x100281acu)
 #define BACK_TO (HOOK_AT - 0x30u)
 extern uint32_t reopen_gates[4][16];                    /* reopen_gate.S */
 enum { NEXT = 13, BACK = 14 };                          /* words of a gate */

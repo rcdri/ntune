@@ -6,13 +6,14 @@
  * TCS_Change_Priority(task, priority) moves a task to another ready list and
  * gives the processor away only when it was called from a task. */
 #include "ostask.h"
+#include "osmap.h"
 #include <stdint.h>
 #include <string.h>
 
-#define TCC_CREATE  0x1042a0b0u
-#define TCC_SLEEP   0x104299acu
-#define TCC_CURRENT 0x10429278u
-#define TCS_CHANGE_PRIORITY 0x103a7c70u
+#define TCC_CREATE  os_at(0x1042a0b0u)
+#define TCC_SLEEP   os_at(0x104299acu)
+#define TCC_CURRENT os_at(0x10429278u)
+#define TCS_CHANGE_PRIORITY os_at(0x103a7c70u)
 #define NU_PREEMPT  10
 #define NU_START    12
 
@@ -28,7 +29,9 @@ bool ostask_available(void)
 {
     static const uint32_t create_head[4] = {0xe92d4ff0u, 0xe24dd00cu, 0xe5dde044u, 0xe1a04000u};
     static const uint32_t sleep_head[4] = {0xe92d4010u, 0xe24dd008u, 0xe1a04000u, 0xeb00072cu};
-    return !memcmp((const void *)TCC_CREATE, create_head, 16) && !memcmp((const void *)TCC_SLEEP, sleep_head, 16);
+    static int ok = -1;
+    if (ok < 0) ok = OS_SAME(0x1042a0b0u, create_head) && OS_SAME(0x104299acu, sleep_head);
+    return ok;
 }
 
 __attribute__((used, noreturn)) void ntune_task_body(void (*entry)(void))
@@ -56,7 +59,7 @@ bool ostask_start(void (*entry)(void), const char **why)
     unsigned prio = gui > 1 ? gui - 1 : 0;      /* just above the GUI task */
     static const uint32_t change_head[4] = {0xe92d40f8u, 0xe1a05001u, 0xe1a04000u, 0xeb020e7bu};
     gui_prio = gui;
-    prio_known = gui > 1 && gui < 200 && !memcmp((const void *)TCS_CHANGE_PRIORITY, change_head, 16) &&
+    prio_known = gui > 1 && gui < 200 && OS_SAME(0x103a7c70u, change_head) &&
                  *(const uint32_t *)(TCS_CHANGE_PRIORITY + 0x18) == 0xe5d4601au && *(const uint32_t *)(TCS_CHANGE_PRIORITY + 0xa0) == 0xe5c4501au;
     memset(tcb, 0, sizeof tcb);
     int rc = ((CreateFn)TCC_CREATE)(tcb, "ntune", trampoline, 0, (void *)entry, stack, sizeof stack, prio, 0, NU_PREEMPT, NU_START);

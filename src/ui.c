@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NTUNE_VERSION "1.3.12"
+#define NTUNE_VERSION "1.3.13"
 #include "build_id.h"
 
 UiConfig ucfg = {0, true, 2000, 0};

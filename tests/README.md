@@ -7,6 +7,8 @@ sh tests/pc/run.sh                 # the corner's rule, the queue, the library, 
                                    # themselves, every piece of memory refused once, 3 minutes of damaged files
 ```
 
+`osmap.py report.txt` runs nTune's looks at TI-OS on the memory in a report from another calculator.
+
 Needs gcc with 32-bit support (`gcc-multilib`), Python with Pillow and numpy, ffmpeg. The decoders, the tag reader and the cover
 code are built from nTune's own sources, for 32 bits, with the address and undefined-behaviour sanitizers on.
 

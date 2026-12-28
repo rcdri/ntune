@@ -1,6 +1,6 @@
 # How nTune works inside
 
-For whoever changes it. Addresses and facts about TI-OS are for OS 6.4.0.74 on the CX II-T; every
+For whoever changes it. Addresses and facts about TI-OS are for OS 6.4.0.74 on the CX II-T (`osmap.c` has where the same things are on the CX II); every
 patch and every address is compared with known instructions first, and what does not match is
 left alone.
 
